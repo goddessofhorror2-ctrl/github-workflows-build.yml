@@ -1,3 +1,4 @@
+
 name: ANGARD Android Build
 
 on:
@@ -29,20 +30,19 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses
+
       - name: Install Android build tools
         run: |
           sdkmanager "platforms;android-34"
           sdkmanager "ndk;26.1.10909125"
           sdkmanager "cmake;3.22.1"
 
-      - name: Prepare build
+      - name: Build Dolphin Android APK
         run: |
           cd Source/Android
           chmod +x gradlew
-
-      - name: Build debug APK
-        run: |
-          cd Source/Android
           ./gradlew :app:assembleDebug --no-daemon
 
       - name: Save APK
