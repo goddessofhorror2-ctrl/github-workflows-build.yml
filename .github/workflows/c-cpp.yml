@@ -27,11 +27,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - - name: Set up Android SDK
-  uses: android-actions/setup-android@v4
-  with:
-    packages: ''
-
+           - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
       - name: Install Android build tools
         run: |
           sdkm
