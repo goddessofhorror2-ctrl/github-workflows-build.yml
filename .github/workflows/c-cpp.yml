@@ -21,22 +21,17 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
           distribution: temurin
           java-version: '17'
 
-           - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: ''
-      - name: Install Android build tools
+      - name: Prepare Android SDK
         run: |
-          sdkm
-        manager "platforms;android-34"
-          sdkmanager "ndk;26.1.10909125"
-          sdkmanager "cmake;3.22.1"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-34" "ndk;26.1.10909125" "cmake;3.22.1"
 
       - name: Build Dolphin Android APK
         run: |
