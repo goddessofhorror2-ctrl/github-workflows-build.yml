@@ -1,23 +1,56 @@
-name: C/C++ CI
+
+name: ANGARD Android Build
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ "master" ]
-  pull_request:
-    branches: [ "master" ]
+    paths:
+      - 'Source/Android/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
 
 jobs:
   build:
-
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
-    - uses: actions/checkout@v4
-    - name: configure
-      run: ./configure
-    - name: make
-      run: make
-    - name: make check
-      run: make check
-    - name: make distcheck
-      run: make distcheck
+      - name: Download Dolphin source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: |
+          sdkmanager "platforms;android-34"
+          sdkmanager "ndk;26.1.10909125"
+          sdkmanager "cmake;3.22.1"
+
+      - name: Prepare build
+        run: |
+          cd Source/Android
+          touch keystore.properties
+          chmod +x gradlew
+
+      - name: Build debug APK
+        run: |
+          cd Source/Android
+          ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Save APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ANGARD-Dolphin-APK
+          path: Source/Android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+concurrency: 
