@@ -21,9 +21,9 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        
           distribution: temurin
           java-version: '17'
 
