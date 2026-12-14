@@ -1,23 +1,53 @@
-      - name: Prepare Android SDK
-        shell: bash
+
+name: ANGARD Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Source/**'
+      - '.github/workflows/c-cpp.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout Dolphin source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: gradle
+          cache-dependency-path: Source/Android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build packages
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          sdkmanager --install \
+            "platforms;android-31" \
+            "ndk;23.1.7779620" \
+            "cmake;3.18.1"
 
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+      - name: Build ANGARD debug APK
+        working-directory: Source/Android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager was not found."
-            find "$ANDROID_HOME" -name sdkmanager
-            exit 1
-          fi
-
-          echo "Using: $SDKMANAGER"
-
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses
-          set -o pipefail
-
-          "$SDKMANAGER" --install \
-            "platforms;android-34" \
-            "ndk;26.1.10909125" \
-            "cmake;3.22.1"
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ANGARD-debug-APK
+          path: Source/Android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
