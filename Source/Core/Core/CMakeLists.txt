@@ -50,8 +50,8 @@ add_library(core
   ConfigLoaders/NetPlayConfigLoader.h
   ConfigManager.cpp
   ConfigManager.h
-  Core.cpp
-  Core.h
+  ANGARD.cpp
+  ANGARD.h
   CoreTiming.cpp
   CoreTiming.h
   Debugger/Debugger_SymbolMap.cpp
