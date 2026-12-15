@@ -106,6 +106,11 @@ private:
   std::array<float, 16384> m_angard_reverb_buffer{};
   u32 m_angard_reverb_position = 0;
 
+  float m_angard_tone_phase = 0.0f;
+  u32 m_angard_tone_samples_remaining = 0;
+  u32 m_angard_random_state = 0xA341316CU;
+  u32 m_angard_tone_frequency = 2800;
+
   WaveFileWriter m_wave_writer_dtk;
   WaveFileWriter m_wave_writer_dsp;
 
