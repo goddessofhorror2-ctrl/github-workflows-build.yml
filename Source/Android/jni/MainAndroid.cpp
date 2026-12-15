@@ -840,9 +840,6 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_angardManualBlast(
   });
   return static_cast<jint>(changed);
 }
-  u32 changed = 0;
-}
-
 
 
 JNIEXPORT void JNICALL
@@ -851,5 +848,4 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_setNativeTheme(JNIEnv* env, jclass,
     const char *themeString = env->GetStringUTFChars(theme, nullptr);
     AndroidTheme::Set(themeString);
     env->ReleaseStringUTFChars(theme, themeString);
-}
 }
