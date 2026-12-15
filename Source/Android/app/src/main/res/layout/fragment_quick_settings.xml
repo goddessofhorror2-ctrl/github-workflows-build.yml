@@ -1,5 +1,7 @@
+
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="300dp"
@@ -92,17 +94,153 @@
             android:max="999"
             android:progress="0" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="CORRUPTION ENGINES"
+            android:textColor="#ffffff"
+            android:textStyle="bold"
+            android:textSize="12sp"
+            android:paddingTop="6dp"
+            android:paddingBottom="4dp" />
+
+        <HorizontalScrollView
+            android:id="@+id/angard_engine_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fillViewport="false"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/angard_engine_buttons"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/angard_engine_vector"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="VEC"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_pipe"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="PIPE"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_nightmare"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="NITE"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_hellgenie"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="HELL"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_giga"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="GIGA"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_nop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="NOP"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_float_math"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="FMATH"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_float_divide"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="FDIV"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_one"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="ONE"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_two"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="TWO"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+                <Button
+                    android:id="@+id/angard_engine_extended"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="7dp"
+                    android:text="EXT"
+                    android:textSize="10sp"
+                    android:allCaps="false" />
+
+            </LinearLayout>
+        </HorizontalScrollView>
+
         <Button
             android:id="@+id/angard_manual_blast"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="MANUAL BLAST" />
-        
+
         <Button
-    android:id="@+id/angard_emergency_stop"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:text="EMERGENCY STOP" />
+            android:id="@+id/angard_emergency_stop"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="EMERGENCY STOP" />
 
     </LinearLayout>
 
