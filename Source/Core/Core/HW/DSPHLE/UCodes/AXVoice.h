@@ -1,3 +1,4 @@
+
 // Copyright 2008 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -22,6 +23,7 @@
 #include "Core/HW/DSPHLE/UCodes/AX.h"
 #include "Core/HW/DSPHLE/UCodes/AXStructs.h"
 #include "Core/HW/Memmap.h"
+#include "Core/ANGARD.h"
 
 namespace DSP::HLE
 {
@@ -217,7 +219,7 @@ u16 AcceleratorGetSample()
 //
 // The input to output ratio is set in <ratio>, which is a floating point num
 // stored as a 32b integer:
-//  * Upper 16 bits of the ratio are the integer part
+//  * Upper 16 bits are the integer part
 //  * Lower 16 bits are the decimal part
 //
 // <curr_pos> is a 32b integer structured in the same way as the ratio: the
@@ -296,7 +298,7 @@ u32 ResampleAudio(std::function<s16(u32)> input_callback, s16* output, u32 count
       }
 
       // Get our current fractional position, used to know how much of
-      // curr0 and how much of curr1 the output sample should be.
+      // curr0 and how much of curr1 should be mixed.
       u16 curr_frac = curr_pos & 0xFFFF;
       u16 inv_curr_frac = -curr_frac;
 
@@ -377,7 +379,7 @@ void MixAdd(int* out, const s16* input, u32 count, VolumeData* vd, s16* dpop, bo
     s64 sample = input[i];
     sample *= volume;
     sample >>= 15;
-    sample = std::clamp((s32)sample, -32767, 32767);  // -32768 ?
+    sample = std::clamp((s32)sample, -32767, 32767);
 
     out[i] += (s16)sample;
     volume += volume_delta;
@@ -408,11 +410,39 @@ void ProcessVoice(PB_TYPE& pb, const AXBuffers& buffers, u16 count, AXMixControl
   s16 samples[MAX_SAMPLES_PER_FRAME];
   GetInputSamples(pb, samples, count, coeffs);
 
+#ifdef AX_WII
+  // ANGARD six-repeat stutter: repeat each four-sample grain six times.
+  if (ANGARD::IsCorruptionEnabled(ANGARD::AudioCorruption::ChaoticAudio))
+  {
+    constexpr u32 grain_size = 4;
+    constexpr u32 repeat_count = 6;
+    constexpr u32 stutter_block_size = grain_size * repeat_count;
+
+    for (u32 block_start = 0; block_start < count; block_start += stutter_block_size)
+    {
+      const u32 block_count =
+          std::min(stutter_block_size, static_cast<u32>(count) - block_start);
+      const u32 source_count = std::min(grain_size, block_count);
+      s16 grain[grain_size]{};
+
+      for (u32 i = 0; i < source_count; ++i)
+        grain[i] = samples[block_start + i];
+
+      for (u32 i = 0; i < block_count; ++i)
+      {
+        const s32 repeated_sample = grain[i % source_count];
+        samples[block_start + i] =
+            static_cast<s16>(std::clamp((repeated_sample * 9) / 8, -32767, 32767));
+      }
+    }
+  }
+#endif
+
   // Apply a global volume ramp using the volume envelope parameters.
   for (u32 i = 0; i < count; ++i)
   {
     const s32 sample = ((s32)samples[i] * pb.vol_env.cur_volume) >> 15;
-    samples[i] = std::clamp(sample, -32767, 32767);  // -32768 ?
+    samples[i] = std::clamp(sample, -32767, 32767);
     pb.vol_env.cur_volume += pb.vol_env.cur_volume_delta;
   }
 
@@ -521,7 +551,6 @@ void ProcessVoice(PB_TYPE& pb, const AXBuffers& buffers, u16 count, AXMixControl
                                  SRCTYPE_POLYPHASE, coeffs);
     pb.remote_src.cur_addr_frac = curr_pos & 0xFFFF;
 
-// Mix to main[0-3] and aux[0-3]
 #define WMCHAN_MIX_ON(n) (0 != ((pb.remote_mixer_control >> (2 * n)) & 3))
 #define WMCHAN_MIX_RAMP(n) (0 != ((pb.remote_mixer_control >> (2 * n)) & 2))
 
