@@ -435,8 +435,7 @@ public final class NativeLibrary
 
   public static native boolean CheckIntegrity(String packageName, String label);
 
-  public static native int angardManualBlast(int intensity);
-
+   public static native int angardManualBlast(int intensity, int target);
   /**
    * Unpauses emulation from a paused state.
    */
