@@ -1,3 +1,4 @@
+
 // Copyright 2003 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -81,14 +82,9 @@ constexpr char LABEL[] = "Dolphin |MMJR2|";
 
 ANativeWindow* s_surf;
 
-// The Core only supports using a single Host thread.
-// If multiple threads want to call host functions then they need to queue
-// sequentially for access.
 std::mutex s_host_identity_lock;
 Common::Event s_update_main_frame_event;
 
-// This exists to prevent surfaces from being destroyed during the boot process,
-// as that can lead to the boot process dereferencing nullptr.
 std::mutex s_surface_lock;
 bool s_need_nonblocking_alert_msg;
 
@@ -98,15 +94,12 @@ bool s_game_metadata_is_valid = false;
 
 void UpdatePointer()
 {
-  // Update touch pointer
   JNIEnv* env = IDCache::GetEnvForThread();
   env->CallStaticVoidMethod(IDCache::GetNativeLibraryClass(), IDCache::GetUpdateTouchPointer());
 }
 
 std::vector<std::string> Host_GetPreferredLocales()
 {
-  // We would like to call ConfigurationCompat.getLocales here, but this function gets called
-  // during dynamic initialization, and it seems like that makes us unable to obtain a JNIEnv.
   return {};
 }
 
@@ -162,7 +155,6 @@ bool Host_RendererHasFocus()
 
 bool Host_RendererHasFullFocus()
 {
-  // Mouse cursor locking actually exists in Android but we don't implement (nor need) that
   return true;
 }
 
@@ -190,16 +182,11 @@ std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core
 
 static bool MsgAlert(const char* caption, const char* text, bool yes_no, Common::MsgType style)
 {
-  // If a panic alert happens very early in the execution of a game, we can crash here with
-  // the error "JNI NewString called with pending exception java.lang.StackOverflowError".
-  // As a workaround, let's put the call on a new thread with a brand new stack.
-
   jboolean result;
 
   std::thread([&] {
     JNIEnv* env = IDCache::GetEnvForThread();
 
-    // Execute the Java method.
     result = env->CallStaticBooleanMethod(
         IDCache::GetNativeLibraryClass(), IDCache::GetDisplayAlertMsg(), ToJString(env, caption),
         ToJString(env, text), yes_no, style == Common::MsgType::Warning,
@@ -268,7 +255,6 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_StopEmulatio
   std::lock_guard<std::mutex> guard(s_host_identity_lock);
   Core::Stop();
 
-  // Kick the waiting event
   s_update_main_frame_event.Set();
 }
 
@@ -453,7 +439,6 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_WriteProfile
   JitInterface::WriteProfileResults(filename);
 }
 
-// Surface Handling
 JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SurfaceChanged(JNIEnv* env,
                                                                                    jclass,
                                                                                    jobject surf)
@@ -472,14 +457,10 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SurfaceDestr
                                                                                      jclass)
 {
   {
-    // If emulation continues running without a valid surface, we will probably crash,
-    // so pause emulation until we get a valid surface again. EmulationFragment handles resuming.
-
     std::unique_lock host_identity_guard(s_host_identity_lock);
 
     while (s_is_booting.IsSet())
     {
-      // Need to wait for boot to finish before we can pause
       host_identity_guard.unlock();
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       host_identity_guard.lock();
@@ -594,8 +575,6 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_GenerateNewS
   DolphinAnalytics::Instance().GenerateNewIdentity();
 }
 
-// Returns the scale factor for imgui rendering.
-// Based on the scaledDensity of the device's display metrics.
 static float GetRenderSurfaceScale(JNIEnv* env)
 {
   jclass native_library_class = env->FindClass("org/dolphinemu/dolphinemu/NativeLibrary");
@@ -619,7 +598,6 @@ static void Run(JNIEnv* env, std::unique_ptr<BootParameters>&& boot, bool riivol
                                           riivolution_dir, volume.GetGameID(), volume.GetRevision(),
                                           volume.GetDiscNumber()));
   }
-
 
   WindowSystemInfo wsi(WindowSystemType::Android, nullptr, s_surf, s_surf);
   wsi.render_surface_scale = GetRenderSurfaceScale(env);
@@ -820,13 +798,13 @@ JNIEXPORT jstring JNICALL
 Java_org_dolphinemu_dolphinemu_NativeLibrary_GetCurrentTitleDescriptionUnchecked(JNIEnv* env,
                                                                                  jclass)
 {
-  // Prefer showing just the name. If no name is available, show just the game ID.
   std::string description = SConfig::GetInstance().GetTitleName();
   if (description.empty())
     description = SConfig::GetInstance().GetTitleDescription();
 
   return ToJString(env, description);
 }
+
 JNIEXPORT jint JNICALL
 Java_org_dolphinemu_dolphinemu_NativeLibrary_angardManualBlast(
     JNIEnv*, jclass, jint intensity, jint target)
@@ -848,6 +826,26 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEmergencyStop(
   ANGARD::SetEmergencyStop(stopped == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEngine(
+    JNIEnv*, jclass, jint engine, jint limiter, jint value, jint intensity)
+{
+  Core::RunAsCPUThread([&]() {
+    ANGARD_SCRATCH::Settings settings;
+
+    settings.engine = static_cast<ANGARD_SCRATCH::Engine>(
+        std::clamp(engine, 0, 3));
+    settings.limiter = static_cast<ANGARD_SCRATCH::VectorList>(
+        std::clamp(limiter, 0, 6));
+    settings.value = static_cast<ANGARD_SCRATCH::VectorList>(
+        std::clamp(value, 0, 6));
+    settings.intensity = static_cast<u32>(
+        std::clamp(intensity, 1, 20000));
+
+    ANGARD_SCRATCH::SetEngineSettings(settings);
+    ANGARD_SCRATCH::SetEngineStopped(false);
+  });
+}
 
 JNIEXPORT void JNICALL
 Java_org_dolphinemu_dolphinemu_NativeLibrary_setNativeTheme(JNIEnv* env, jclass, jstring theme)
