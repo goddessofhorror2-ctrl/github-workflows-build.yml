@@ -37,6 +37,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
   private EmulationActivity mActivity;
   private SettingsAdapter mAdapter;
   private ArrayList<SettingsItem> mSettingsList;
+  private boolean mEmergencyStopped = false;
 
   public static QuickSettingsFragment newInstance()
   {
@@ -89,6 +90,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     SeekBar intensity = view.findViewById(R.id.angard_intensity);
     TextView intensityLabel = view.findViewById(R.id.angard_intensity_label);
     Button blast = view.findViewById(R.id.angard_manual_blast);
+    Button emergencyStop = view.findViewById(R.id.angard_emergency_stop);
 
     intensity.setMax(999);
     intensity.setProgress(0);
@@ -109,6 +111,18 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     });
 
     blast.setOnClickListener(v ->
+    emergencyStop.setOnClickListener(v ->
+                                     
+{
+  mEmergencyStopped = !mEmergencyStopped;
+  NativeLibrary.angardSetEmergencyStop(mEmergencyStopped);
+
+  emergencyStop.setText(mEmergencyStopped ? "RESUME CORRUPTION" : "EMERGENCY STOP");
+
+  Toast.makeText(requireContext(),
+      mEmergencyStopped ? "ANGARD STOPPED" : "ANGARD RESUMED",
+      Toast.LENGTH_SHORT).show();
+});
     {
       if (!NativeLibrary.IsRunning())
       {
