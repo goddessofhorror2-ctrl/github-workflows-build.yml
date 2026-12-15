@@ -1,3 +1,4 @@
+
 /*
  * Copyright 2013 Dolphin Emulator Project
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -287,7 +288,7 @@ public final class NativeLibrary
    * Retrieves hotkey's state
    *
    * @param HotkeyId  ID of the hotkey to get the state of.
-   * @return          The state of the hotkey.
+   * @return          The state of the toggled hotkey.
    */
   public static native boolean getHotkeyState(int HotkeyId);
 
@@ -435,9 +436,13 @@ public final class NativeLibrary
 
   public static native boolean CheckIntegrity(String packageName, String label);
 
-   public static native int angardManualBlast(int intensity, int target);
+  public static native int angardManualBlast(int intensity, int target);
 
-    public static native void angardSetEmergencyStop(boolean stopped);
+  public static native void angardSetEmergencyStop(boolean stopped);
+
+  public static native void angardSetEngine(
+          int engine, int limiter, int value, int intensity);
+
   /**
    * Unpauses emulation from a paused state.
    */
@@ -456,7 +461,7 @@ public final class NativeLibrary
   /**
    * Ensures that IsRunning will return true from now on until emulation exits.
    * (If this is not called, IsRunning will start returning true at some point
-   * after calling Run.)
+   * after calling Run.) 
    */
   public static native void SetIsBooting();
 
@@ -573,7 +578,7 @@ public final class NativeLibrary
           FragmentManager fragmentManager = emulationActivity.getSupportFragmentManager();
           if (fragmentManager.isStateSaved())
           {
-            // The activity is being destroyed, so we can't use it to display an AlertMessage.
+            // The activity is being destroyed, so we can't use the AlertMessage.
             // Fall back to a toast.
             Toast.makeText(emulationActivity, text, Toast.LENGTH_LONG).show();
             NotifyAlertMessageLock();
