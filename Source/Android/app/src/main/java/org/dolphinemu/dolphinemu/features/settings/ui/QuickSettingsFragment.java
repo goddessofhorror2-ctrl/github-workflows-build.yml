@@ -111,14 +111,33 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     });
 
     blast.setOnClickListener(v ->
-    emergencyStop.setOnClickListener(v ->
-                                     
+{
+  if (!NativeLibrary.IsRunning())
+  {
+    Toast.makeText(requireContext(), "No emulation is running",
+        Toast.LENGTH_SHORT).show();
+    return;
+  }
+
+  int level = intensity.getProgress() + 1;
+  int changed = NativeLibrary.angardManualBlast(level, 0);
+
+  Toast.makeText(requireContext(),
+      "ANGARD changed " + changed + " RAM bytes",
+      Toast.LENGTH_LONG).show();
+});
+
+emergencyStop.setOnClickListener(v ->
 {
   mEmergencyStopped = !mEmergencyStopped;
   NativeLibrary.angardSetEmergencyStop(mEmergencyStopped);
 
   emergencyStop.setText(mEmergencyStopped ? "RESUME CORRUPTION" : "EMERGENCY STOP");
 
+  Toast.makeText(requireContext(),
+      mEmergencyStopped ? "ANGARD STOPPED" : "ANGARD RESUMED",
+      Toast.LENGTH_SHORT).show();
+});
   Toast.makeText(requireContext(),
       mEmergencyStopped ? "ANGARD STOPPED" : "ANGARD RESUMED",
       Toast.LENGTH_SHORT).show();
