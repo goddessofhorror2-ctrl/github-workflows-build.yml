@@ -1,17 +1,87 @@
+
 // Copyright 2026 ANGARD contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-#pragma once
 
-#include "Common/CommonTypes.h"
+#include "Core/ANGARD.h"
 
-namespace Core
+#include <algorithm>
+#include <atomic>
+
+#include "Core/HW/Memmap.h"
+
+namespace
 {
-class System;
+std::atomic<bool> s_emergency_stopped{false};
+
+u64 NextRandom(u64& state)
+{
+  if (state == 0)
+    state = 0x9E3779B97F4A7C15ULL;
+
+  state ^= state >> 12;
+  state ^= state << 25;
+  state ^= state >> 27;
+
+  return state * 0x2545F4914F6CDD1DULL;
+}
+
+u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
+{
+  if (!memory || size <= 0x1000)
+    return 0;
+
+  const u32 usable = size - 0x1000;
+  u32 changed = 0;
+
+  for (u32 i = 0; i < intensity; ++i)
+  {
+    const u32 offset =
+        0x1000 + static_cast<u32>(NextRandom(seed) % usable);
+
+    const u8 bit =
+        static_cast<u8>(1U << (NextRandom(seed) & 7));
+
+    memory[offset] ^= bit;
+    ++changed;
+  }
+
+  return changed;
+}
 }
 
 namespace ANGARD
 {
-// First native ANGARD operation. Call only from Dolphin's emulation CPU thread.
-// Intensity is clamped to [1, 1000] and controls the maximum number of byte mutations.
-u32 ManualBlast(Core::System& system, u32 intensity, u64 seed, u32 target);
+void SetEmergencyStop(bool stopped)
+{
+  s_emergency_stopped.store(stopped);
+}
+
+bool IsEmergencyStopped()
+{
+  return s_emergency_stopped.load();
+}
+
+u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
+{
+  if (IsEmergencyStopped() || !Memory::IsInitialized())
+    return 0;
+
+  intensity = std::clamp(intensity, 1U, 1000U);
+
+  u32 changed = 0;
+
+  if (target == 0 || target == 2)
+  {
+    changed += BlastRegion(
+        Memory::m_pRAM, Memory::GetRamSize(), intensity, seed);
+  }
+
+  if (target == 1 || target == 2)
+  {
+    changed += BlastRegion(
+        Memory::m_pEXRAM, Memory::GetExRamSize(), intensity, seed);
+  }
+
+  return changed;
+}
 }
