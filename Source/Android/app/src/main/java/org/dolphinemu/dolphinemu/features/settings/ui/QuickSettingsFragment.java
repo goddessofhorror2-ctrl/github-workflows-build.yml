@@ -1,4 +1,3 @@
-```java
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
@@ -212,4 +211,3 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     mSettingsList = sl;
   }
 }
-```
