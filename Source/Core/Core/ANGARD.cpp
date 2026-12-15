@@ -34,8 +34,10 @@ u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
   {
     const u32 offset =
         0x1000 + static_cast<u32>(NextRandom(seed) % usable);
+
     const u8 bit =
         static_cast<u8>(1U << (NextRandom(seed) & 7));
+
     memory[offset] ^= bit;
     ++changed;
   }
@@ -46,14 +48,27 @@ u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
 
 namespace ANGARD
 {
-u32 ManualBlast(Core::System&, u32 intensity, u64 seed)
+u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
 {
   if (!Memory::IsInitialized())
     return 0;
 
   intensity = std::clamp(intensity, 1U, 1000U);
 
-  return BlastRegion(
-      Memory::m_pRAM, Memory::GetRamSize(), intensity, seed);
+  u32 changed = 0;
+
+  if (target == 0 || target == 2)
+  {
+    changed += BlastRegion(
+        Memory::m_pRAM, Memory::GetRamSize(), intensity, seed);
+  }
+
+  if (target == 1 || target == 2)
+  {
+    changed += BlastRegion(
+        Memory::m_pEXRAM, Memory::GetExRamSize(), intensity, seed);
+  }
+
+  return changed;
 }
 }
