@@ -51,9 +51,20 @@ u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
 
 namespace ANGARD
 {
+void SetAudioCorruptionIntensity(u32 intensity)
+{
+  s_audio_intensity.store(std::min(intensity, 20000U));
+}
+
+u32 GetAudioCorruptionIntensity()
+{
+  return s_audio_intensity.load();
+}
+}
 void SetEmergencyStop(bool stopped)
 {
-  s_emergency_stopped.store(stopped);
+  std::atomic<u32> s_audio_intensity{0};
+    s_emergency_stopped.store(stopped);
 }
 
 bool IsEmergencyStopped()
