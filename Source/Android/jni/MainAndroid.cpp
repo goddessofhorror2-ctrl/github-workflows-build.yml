@@ -831,15 +831,6 @@ JNIEXPORT jint JNICALL
 Java_org_dolphinemu_dolphinemu_NativeLibrary_angardManualBlast(
     JNIEnv*, jclass, jint intensity, jint target)
 {
-
-  JNIEXPORT void JNICALL
-Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEmergencyStop(
-    JNIEnv*, jclass, jboolean stopped)
-{
-  ANGARD::SetEmergencyStop(stopped == JNI_TRUE);
-}
-
-  
   u32 changed = 0;
   Core::RunAsCPUThread([&]() {
     changed = ANGARD::ManualBlast(
@@ -848,10 +839,13 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEmergencyStop(
         static_cast<u32>(target));
   });
   return static_cast<jint>(changed);
-  
+}
+
+JNIEXPORT void JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEmergencyStop(
+    JNIEnv*, jclass, jboolean stopped)
 {
   ANGARD::SetEmergencyStop(stopped == JNI_TRUE);
-}
 }
 
 
