@@ -849,3 +849,4 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_setNativeTheme(JNIEnv* env, jclass,
     AndroidTheme::Set(themeString);
     env->ReleaseStringUTFChars(theme, themeString);
 }
+}
