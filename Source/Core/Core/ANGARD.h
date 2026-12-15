@@ -347,4 +347,15 @@ private:
   std::vector<u32> m_extended;
 };
 
+// Public engine controller declarations
+void SetEngineSettings(const Settings& settings);
+
+void SetEngineList(VectorList type, std::vector<u32> values);
+
+void SetEngineStopped(bool stopped);
+
+void ResetEngineUnits();
+
+u32 RunEngineStep(Memory& memory);
+
 } // namespace ANGARD_SCRATCH
