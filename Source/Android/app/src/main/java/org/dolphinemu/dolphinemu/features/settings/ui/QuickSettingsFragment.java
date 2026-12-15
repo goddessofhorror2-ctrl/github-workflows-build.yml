@@ -118,7 +118,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
       }
 
       int level = intensity.getProgress() + 1;
-      int changed = NativeLibrary.angardManualBlast(level);
+      int changed = NativeLibrary.angardManualBlast(level, 0);
 
       Toast.makeText(requireContext(),
           "ANGARD changed " + changed + " RAM bytes",
