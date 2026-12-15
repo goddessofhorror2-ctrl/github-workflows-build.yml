@@ -2,6 +2,8 @@
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 import android.content.Context;
 import android.content.res.Resources;
@@ -14,7 +16,6 @@ import android.widget.Button;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.LinearLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 
@@ -44,6 +45,38 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
 
   private boolean mEmergencyStopped = false;
   private int mSelectedTarget = 0;
+
+  private final Map<Integer, Boolean> mEngineStates = new HashMap<>();
+
+  private static final int[] ENGINE_IDS =
+      {
+          R.id.angard_engine_vector,
+          R.id.angard_engine_pipe,
+          R.id.angard_engine_nightmare,
+          R.id.angard_engine_hellgenie,
+          R.id.angard_engine_giga,
+          R.id.angard_engine_nop,
+          R.id.angard_engine_float_math,
+          R.id.angard_engine_float_divide,
+          R.id.angard_engine_one,
+          R.id.angard_engine_two,
+          R.id.angard_engine_extended
+      };
+
+  private static final String[] ENGINE_NAMES =
+      {
+          "VECTOR",
+          "PIPE",
+          "NIGHTMARE",
+          "HELLGENIE",
+          "GIGA",
+          "NOP",
+          "FLOAT MATH",
+          "FLOAT DIVIDE",
+          "ONE",
+          "TWO",
+          "EXTENDED"
+      };
 
   public static QuickSettingsFragment newInstance()
   {
@@ -161,6 +194,8 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     panel.addView(targetLabel, blastPosition);
     panel.addView(targetSelector, blastPosition + 1);
 
+    setupEngineButtons(view);
+
     blast.setOnClickListener(v ->
     {
       if (mEmergencyStopped)
@@ -212,6 +247,49 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
             Toast.LENGTH_SHORT).show();
       }
     });
+  }
+
+  private void setupEngineButtons(View view)
+  {
+    for (int i = 0; i < ENGINE_IDS.length; i++)
+    {
+      final int engineId = ENGINE_IDS[i];
+      final String engineName = ENGINE_NAMES[i];
+
+      Button engineButton = view.findViewById(engineId);
+
+      if (engineButton == null)
+        continue;
+
+      mEngineStates.put(engineId, false);
+
+      engineButton.setText(engineName + " OFF");
+      engineButton.setAlpha(0.65f);
+
+      engineButton.setOnClickListener(v ->
+      {
+        boolean enabled =
+            !Boolean.TRUE.equals(mEngineStates.get(engineId));
+
+        mEngineStates.put(engineId, enabled);
+
+        if (enabled)
+        {
+          engineButton.setText(engineName + " ON");
+          engineButton.setAlpha(1.0f);
+        }
+        else
+        {
+          engineButton.setText(engineName + " OFF");
+          engineButton.setAlpha(0.65f);
+        }
+
+        Toast.makeText(requireContext(),
+            engineName + (enabled ? " selected" : " disabled")
+                + " — native engine connection pending",
+            Toast.LENGTH_SHORT).show();
+      });
+    }
   }
 
   @Override
