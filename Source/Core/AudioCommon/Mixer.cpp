@@ -1,3 +1,4 @@
+
 // Copyright 2008 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -63,19 +64,8 @@ unsigned int Mixer::MixerFifo::Mix(short* samples, unsigned int numSamples,
 {
   unsigned int currentSample = 0;
 
-  // Cache access in non-volatile variable
-  // This is the only function changing the read value, so it's safe to
-  // cache it locally although it's written here.
-  // The writing pointer will be modified outside, but it will only increase,
-  // so we will just ignore new written data while interpolating.
-  // Without this cache, the compiler wouldn't be allowed to optimize the
-  // interpolation loop.
   u32 indexR = m_indexR.load();
   u32 indexW = m_indexW.load();
-
-  // render numleft sample pairs to samples[]
-  // advance indexR with sample position
-  // remember fractional offset
 
   float aid_sample_rate = static_cast<float>(m_input_sample_rate);
   if (consider_framelimit && emulationspeed > 0.0f)
@@ -104,20 +94,20 @@ unsigned int Mixer::MixerFifo::Mix(short* samples, unsigned int numSamples,
     return m_little_endian ? m_buffer[index] : Common::swap16(m_buffer[index]);
   };
 
-  // TODO: consider a higher-quality resampling algorithm.
-  for (; currentSample < numSamples * 2 && ((indexW - indexR) & INDEX_MASK) > 2; currentSample += 2)
+  for (; currentSample < numSamples * 2 && ((indexW - indexR) & INDEX_MASK) > 2;
+       currentSample += 2)
   {
-    u32 indexR2 = indexR + 2;  // next sample
+    u32 indexR2 = indexR + 2;
 
-    s16 l1 = read_buffer(indexR & INDEX_MASK);   // current
-    s16 l2 = read_buffer(indexR2 & INDEX_MASK);  // next
+    s16 l1 = read_buffer(indexR & INDEX_MASK);
+    s16 l2 = read_buffer(indexR2 & INDEX_MASK);
     int sampleL = ((l1 << 16) + (l2 - l1) * (u16)m_frac) >> 16;
     sampleL = (sampleL * lvolume) >> 8;
     sampleL += samples[currentSample + 1];
     samples[currentSample + 1] = std::clamp(sampleL, -32767, 32767);
 
-    s16 r1 = read_buffer((indexR + 1) & INDEX_MASK);   // current
-    s16 r2 = read_buffer((indexR2 + 1) & INDEX_MASK);  // next
+    s16 r1 = read_buffer((indexR + 1) & INDEX_MASK);
+    s16 r2 = read_buffer((indexR2 + 1) & INDEX_MASK);
     int sampleR = ((r1 << 16) + (r2 - r1) * (u16)m_frac) >> 16;
     sampleR = (sampleR * rvolume) >> 8;
     sampleR += samples[currentSample];
@@ -128,15 +118,14 @@ unsigned int Mixer::MixerFifo::Mix(short* samples, unsigned int numSamples,
     m_frac &= 0xffff;
   }
 
-  // Actual number of samples written to the buffer without padding.
   unsigned int actual_sample_count = currentSample / 2;
 
-  // Padding
   short s[2];
   s[0] = read_buffer((indexR - 1) & INDEX_MASK);
   s[1] = read_buffer((indexR - 2) & INDEX_MASK);
   s[0] = (s[0] * rvolume) >> 8;
   s[1] = (s[1] * lvolume) >> 8;
+
   for (; currentSample < numSamples * 2; currentSample += 2)
   {
     int sampleR = std::clamp(s[0] + samples[currentSample + 0], -32767, 32767);
@@ -146,7 +135,6 @@ unsigned int Mixer::MixerFifo::Mix(short* samples, unsigned int numSamples,
     samples[currentSample + 1] = sampleL;
   }
 
-  // Flush cached variable
   m_indexR.store(indexR);
 
   return actual_sample_count;
@@ -161,6 +149,7 @@ unsigned int Mixer::Mix(short* samples, unsigned int num_samples)
 
   const float emulation_speed = m_config_emulation_speed;
   const int timing_variance = m_config_timing_variance;
+
   if (m_config_audio_stretch)
   {
     unsigned int available_samples =
@@ -174,6 +163,7 @@ unsigned int Mixer::Mix(short* samples, unsigned int num_samples)
                           timing_variance);
     m_wiimote_speaker_mixer.Mix(m_scratch_buffer.data(), available_samples, false, emulation_speed,
                                 timing_variance);
+
     for (auto& mixer : m_gba_mixers)
     {
       mixer.Mix(m_scratch_buffer.data(), available_samples, false, emulation_speed,
@@ -185,6 +175,7 @@ unsigned int Mixer::Mix(short* samples, unsigned int num_samples)
       m_stretcher.Clear();
       m_is_stretching = true;
     }
+
     m_stretcher.ProcessSamples(m_scratch_buffer.data(), available_samples, num_samples);
     m_stretcher.GetStretchedSamples(samples, num_samples);
   }
@@ -193,9 +184,130 @@ unsigned int Mixer::Mix(short* samples, unsigned int num_samples)
     m_dma_mixer.Mix(samples, num_samples, true, emulation_speed, timing_variance);
     m_streaming_mixer.Mix(samples, num_samples, true, emulation_speed, timing_variance);
     m_wiimote_speaker_mixer.Mix(samples, num_samples, true, emulation_speed, timing_variance);
+
     for (auto& mixer : m_gba_mixers)
       mixer.Mix(samples, num_samples, true, emulation_speed, timing_variance);
+
     m_is_stretching = false;
+  }
+
+  // ANGARD audio corruption.
+  // All effects run after audio stretching so both output paths are covered.
+  const u32 intensity = ANGARD::GetAudioCorruptionIntensity();
+
+  if (!ANGARD::IsEmergencyStopped() && intensity > 0 && m_sampleRate > 0)
+  {
+    constexpr float PI = 3.14159265358979323846f;
+    constexpr u32 REVERB_SIZE = 16384;
+    constexpr u32 REVERB_DELAY = 4096;
+
+    const float strength =
+        static_cast<float>(std::min(intensity, 20000U)) / 20000.0f;
+
+    const float tone_volume = 1800.0f * strength;
+    const float reverb_amount = 0.20f * strength;
+    const float feedback = 0.22f;
+
+    auto next_random = [this]() -> u32 {
+      u32& state = m_angard_random_state;
+
+      if (state == 0)
+        state = 0xA341316CU;
+
+      state ^= state << 13;
+      state ^= state >> 17;
+      state ^= state << 5;
+
+      return state;
+    };
+
+    u32 reverb_position = m_angard_reverb_position % REVERB_SIZE;
+
+    for (u32 frame = 0; frame < num_samples; ++frame)
+    {
+      // Pick a new fixed alarm frequency occasionally.
+      // There is no continuous pitch modulation or pitch wobble.
+      if ((frame & 255U) == 0)
+      {
+        const u32 random_value = next_random();
+
+        if (m_angard_tone_samples_remaining == 0 &&
+            random_value % 10000U < static_cast<u32>(strength * 650.0f))
+        {
+          m_angard_tone_frequency = 2800U + (next_random() % 1401U);
+          m_angard_tone_samples_remaining =
+              m_sampleRate / 12U + (next_random() % std::max(1U, m_sampleRate / 12U));
+          m_angard_tone_phase = 0.0f;
+        }
+      }
+
+      float tone = 0.0f;
+
+      if (m_angard_tone_samples_remaining > 0)
+      {
+        tone = std::sin(m_angard_tone_phase) * tone_volume;
+
+        m_angard_tone_phase +=
+            2.0f * PI * static_cast<float>(m_angard_tone_frequency) /
+            static_cast<float>(m_sampleRate);
+
+        if (m_angard_tone_phase >= 2.0f * PI)
+          m_angard_tone_phase -= 2.0f * PI;
+
+        --m_angard_tone_samples_remaining;
+      }
+
+      // Rare short digital crackles and one-frame dropouts.
+      const bool crackle =
+          ((frame & 1023U) == 0) &&
+          (next_random() % 10000U < static_cast<u32>(strength * 220.0f));
+
+      const bool dropout =
+          ((frame & 2047U) == 0) &&
+          (next_random() % 10000U < static_cast<u32>(strength * 80.0f));
+
+      for (u32 channel = 0; channel < 2; ++channel)
+      {
+        const u32 index = frame * 2U + channel;
+        const float dry = static_cast<float>(samples[index]);
+
+        const float delayed =
+            m_angard_reverb_buffer[reverb_position];
+
+        float output = dry + delayed * reverb_amount;
+
+        m_angard_reverb_buffer[reverb_position] =
+            dry + delayed * feedback;
+
+        if (crackle)
+        {
+          const float noise =
+              static_cast<float>(static_cast<s32>(next_random() & 65535U) - 32768);
+
+          output += noise * 0.10f * strength;
+        }
+
+        output += tone;
+
+        if (dropout)
+          output *= 0.15f;
+
+        // Keep the final digital signal below full-scale clipping.
+        output = std::clamp(output, -30000.0f, 30000.0f);
+
+        samples[index] = static_cast<short>(output);
+
+        reverb_position = (reverb_position + 1U) % REVERB_SIZE;
+      }
+    }
+
+    m_angard_reverb_position = reverb_position;
+  }
+  else if (ANGARD::IsEmergencyStopped())
+  {
+    m_angard_tone_samples_remaining = 0;
+    m_angard_reverb_buffer.fill(0.0f);
+    m_angard_reverb_position = 0;
   }
 
   return num_samples;
@@ -210,9 +322,8 @@ unsigned int Mixer::MixSurround(float* samples, unsigned int num_samples)
 
   size_t needed_frames = m_surround_decoder.QueryFramesNeededForSurroundOutput(num_samples);
 
-  // Mix() may also use m_scratch_buffer internally, but is safe because it alternates reads
-  // and writes.
   size_t available_frames = Mix(m_scratch_buffer.data(), static_cast<u32>(needed_frames));
+
   if (available_frames != needed_frames)
   {
     ERROR_LOG_FMT(AUDIO, "Error decoding surround frames.");
@@ -227,24 +338,19 @@ unsigned int Mixer::MixSurround(float* samples, unsigned int num_samples)
 
 void Mixer::MixerFifo::PushSamples(const short* samples, unsigned int num_samples)
 {
-  // Cache access in non-volatile variable
-  // indexR isn't allowed to cache in the audio throttling loop as it
-  // needs to get updates to not deadlock.
   u32 indexW = m_indexW.load();
 
-  // Check if we have enough free space
-  // indexW == m_indexR results in empty buffer, so indexR must always be smaller than indexW
   if (num_samples * 2 + ((indexW - m_indexR.load()) & INDEX_MASK) >= MAX_SAMPLES * 2)
     return;
 
-  // AyuanX: Actual re-sampling work has been moved to sound thread
-  // to alleviate the workload on main thread
-  // and we simply store raw data here to make fast mem copy
-  int over_bytes = num_samples * 4 - (MAX_SAMPLES * 2 - (indexW & INDEX_MASK)) * sizeof(short);
+  int over_bytes = num_samples * 4 -
+                   (MAX_SAMPLES * 2 - (indexW & INDEX_MASK)) * sizeof(short);
+
   if (over_bytes > 0)
   {
     memcpy(&m_buffer[indexW & INDEX_MASK], samples, num_samples * 4 - over_bytes);
-    memcpy(&m_buffer[0], samples + (num_samples * 4 - over_bytes) / sizeof(short), over_bytes);
+    memcpy(&m_buffer[0], samples + (num_samples * 4 - over_bytes) / sizeof(short),
+           over_bytes);
   }
   else
   {
@@ -257,7 +363,9 @@ void Mixer::MixerFifo::PushSamples(const short* samples, unsigned int num_sample
 void Mixer::PushSamples(const short* samples, unsigned int num_samples)
 {
   m_dma_mixer.PushSamples(samples, num_samples);
+
   int sample_rate = m_dma_mixer.GetInputSampleRate();
+
   if (m_log_dsp_audio)
     m_wave_writer_dsp.AddStereoSamplesBE(samples, num_samples, sample_rate);
 }
@@ -265,7 +373,9 @@ void Mixer::PushSamples(const short* samples, unsigned int num_samples)
 void Mixer::PushStreamingSamples(const short* samples, unsigned int num_samples)
 {
   m_streaming_mixer.PushSamples(samples, num_samples);
+
   int sample_rate = m_streaming_mixer.GetInputSampleRate();
+
   if (m_log_dtk_audio)
     m_wave_writer_dtk.AddStereoSamplesBE(samples, num_samples, sample_rate);
 }
@@ -329,6 +439,7 @@ void Mixer::StartLogDTKAudio(const std::string& filename)
   if (!m_log_dtk_audio)
   {
     bool success = m_wave_writer_dtk.Start(filename, m_streaming_mixer.GetInputSampleRate());
+
     if (success)
     {
       m_log_dtk_audio = true;
@@ -366,6 +477,7 @@ void Mixer::StartLogDSPAudio(const std::string& filename)
   if (!m_log_dsp_audio)
   {
     bool success = m_wave_writer_dsp.Start(filename, m_dma_mixer.GetInputSampleRate());
+
     if (success)
     {
       m_log_dsp_audio = true;
@@ -431,7 +543,9 @@ void Mixer::MixerFifo::SetVolume(unsigned int lvolume, unsigned int rvolume)
 unsigned int Mixer::MixerFifo::AvailableSamples() const
 {
   unsigned int samples_in_fifo = ((m_indexW.load() - m_indexR.load()) & INDEX_MASK) / 2;
+
   if (samples_in_fifo <= 1)
-    return 0;  // Mixer::MixerFifo::Mix always keeps one sample in the buffer.
+    return 0;
+
   return (samples_in_fifo - 1) * m_mixer->m_sampleRate / m_input_sample_rate;
 }
