@@ -97,6 +97,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="MANUAL BLAST" />
+        
+        <Button
+    android:id="@+id/angard_emergency_stop"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:text="EMERGENCY STOP" />
 
     </LinearLayout>
 
