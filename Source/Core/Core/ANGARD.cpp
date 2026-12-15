@@ -12,6 +12,7 @@
 namespace
 {
 std::atomic<bool> s_emergency_stopped{false};
+std::atomic<u32> s_audio_intensity{0};
 
 u64 NextRandom(u64& state)
 {
@@ -60,11 +61,10 @@ u32 GetAudioCorruptionIntensity()
 {
   return s_audio_intensity.load();
 }
-}
+
 void SetEmergencyStop(bool stopped)
 {
-  std::atomic<u32> s_audio_intensity{0};
-    s_emergency_stopped.store(stopped);
+  s_emergency_stopped.store(stopped);
 }
 
 bool IsEmergencyStopped()
