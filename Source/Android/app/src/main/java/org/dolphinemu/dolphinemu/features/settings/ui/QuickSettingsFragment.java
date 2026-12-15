@@ -1,3 +1,4 @@
+
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
@@ -5,29 +6,31 @@ import java.util.ArrayList;
 import android.content.Context;
 import android.content.res.Resources;
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.LayoutInflater;
+import android.widget.Toast;
+import android.widget.Button;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
 
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.LayoutInflater;
-import android.widget.Toast;
-
 import org.dolphinemu.dolphinemu.R;
+import org.dolphinemu.dolphinemu.NativeLibrary;
 import org.dolphinemu.dolphinemu.activities.EmulationActivity;
 import org.dolphinemu.dolphinemu.features.settings.model.Settings;
 import org.dolphinemu.dolphinemu.features.settings.model.view.SliderSelectorSetting;
-
 import org.dolphinemu.dolphinemu.features.settings.model.BooleanSetting;
 import org.dolphinemu.dolphinemu.features.settings.model.IntSetting;
 import org.dolphinemu.dolphinemu.features.settings.model.view.CheckBoxSetting;
 import org.dolphinemu.dolphinemu.features.settings.model.view.InvertedCheckBoxSetting;
 import org.dolphinemu.dolphinemu.features.settings.model.view.SettingsItem;
 import org.dolphinemu.dolphinemu.ui.DividerItemDecoration;
-
 
 public class QuickSettingsFragment extends Fragment implements SettingsFragmentView
 {
@@ -48,9 +51,9 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
   }
 
   @Override
-  public void onCreate(@Nullable Bundle savedInstanceState) {
+  public void onCreate(@Nullable Bundle savedInstanceState)
+  {
     super.onCreate(savedInstanceState);
-
     mAdapter = new SettingsAdapter(this, getContext());
   }
 
@@ -67,10 +70,10 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     super.onViewCreated(view, savedInstanceState);
 
     view.findViewById(R.id.open_settings).setOnClickListener(v ->
-      {
-        SettingsActivity.launch(requireActivity(), MenuTag.CONFIG);
-        mActivity.closeSubmenu();
-      });
+    {
+      SettingsActivity.launch(requireActivity(), MenuTag.CONFIG);
+      mActivity.closeSubmenu();
+    });
 
     RecyclerView recyclerView = view.findViewById(R.id.list_quick_settings);
     recyclerView.setAdapter(mAdapter);
@@ -78,10 +81,49 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     Resources.Theme theme = getResources().newTheme();
     theme.applyStyle(R.style.QuickSettingsList, true);
     recyclerView.addItemDecoration(new DividerItemDecoration(ResourcesCompat
-            .getDrawable(getResources(), R.drawable.line_divider, theme)));
+        .getDrawable(getResources(), R.drawable.line_divider, theme)));
 
     loadSettingsList();
     showSettingsList(mSettingsList);
+
+    SeekBar intensity = view.findViewById(R.id.angard_intensity);
+    TextView intensityLabel = view.findViewById(R.id.angard_intensity_label);
+    Button blast = view.findViewById(R.id.angard_manual_blast);
+
+    intensity.setMax(999);
+    intensity.setProgress(0);
+
+    intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener()
+    {
+      @Override
+      public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser)
+      {
+        intensityLabel.setText("Blast intensity: " + (progress + 1));
+      }
+
+      @Override
+      public void onStartTrackingTouch(SeekBar seekBar) {}
+
+      @Override
+      public void onStopTrackingTouch(SeekBar seekBar) {}
+    });
+
+    blast.setOnClickListener(v ->
+    {
+      if (!NativeLibrary.IsRunning())
+      {
+        Toast.makeText(requireContext(), "No emulation is running",
+            Toast.LENGTH_SHORT).show();
+        return;
+      }
+
+      int level = intensity.getProgress() + 1;
+      int changed = NativeLibrary.angardManualBlast(level);
+
+      Toast.makeText(requireContext(),
+          "ANGARD changed " + changed + " RAM bytes",
+          Toast.LENGTH_LONG).show();
+    });
   }
 
   @Override
@@ -145,32 +187,25 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     ArrayList<SettingsItem> sl = new ArrayList<>();
     Context context = getContext();
 
-    // Advanced ; Uncomment when they are migrated to the new system
-    /*sl.add(new CheckBoxSetting(context, BooleanSetting.MAIN_SYNC_ON_SKIP_IDLE,
-            R.string.skip_on_skip_idle, 0));
-    sl.add(new CheckBoxSetting(context, BooleanSetting.MAIN_JIT_FOLLOW_BRANCH,
-            R.string.jit_follow_branch, 0));
-    sl.add(new CheckBoxSetting(context, BooleanSetting.MAIN_OVERCLOCK_ENABLE,
-            R.string.overclock_enable, 0));
-    sl.add(new PercentSliderSetting(context, FloatSetting.MAIN_OVERCLOCK, R.string.overclock_title,
-            0, 0, 400, "%"));
-    sl.add(new PercentSliderSetting(context, FloatSetting.MAIN_EMULATION_SPEED, R.string.speed_limit,
-            0, 0, 200, "%"));*/
+    sl.add(new SliderSelectorSetting(context, IntSetting.GFX_EFB_SCALE,
+        R.string.internal_resolution, 0, 0,
+        R.array.internalResolutionValues, "x", 0.01f));
 
-    // GFX Enhancements
-    sl.add(new SliderSelectorSetting(context, IntSetting.GFX_EFB_SCALE, R.string.internal_resolution,
-            0, 0, R.array.internalResolutionValues, "x", 0.01f));
+    sl.add(new InvertedCheckBoxSetting(context,
+        BooleanSetting.GFX_HACK_EFB_ACCESS_ENABLE,
+        R.string.skip_efb_access, 0));
 
-    // GFX Hacks
-    sl.add(new InvertedCheckBoxSetting(context, BooleanSetting.GFX_HACK_EFB_ACCESS_ENABLE,
-            R.string.skip_efb_access, 0));
-    sl.add(new InvertedCheckBoxSetting(context, BooleanSetting.GFX_HACK_EFB_EMULATE_FORMAT_CHANGES,
-            R.string.ignore_format_changes, 0));
-    sl.add(new CheckBoxSetting(context, BooleanSetting.GFX_HACK_SKIP_EFB_COPY_TO_RAM,
-            R.string.efb_copy_method, 0));
-    sl.add(new CheckBoxSetting(context,BooleanSetting.GFX_HACK_DEFER_EFB_COPIES,
-            R.string.defer_efb_copies, 0));
-    //sl.add(new InvertedCheckBoxSetting(context, BooleanSetting.GFX_HACK_BBOX_ENABLE,R.string.disable_bbox, 0));
+    sl.add(new InvertedCheckBoxSetting(context,
+        BooleanSetting.GFX_HACK_EFB_EMULATE_FORMAT_CHANGES,
+        R.string.ignore_format_changes, 0));
+
+    sl.add(new CheckBoxSetting(context,
+        BooleanSetting.GFX_HACK_SKIP_EFB_COPY_TO_RAM,
+        R.string.efb_copy_method, 0));
+
+    sl.add(new CheckBoxSetting(context,
+        BooleanSetting.GFX_HACK_DEFER_EFB_COPIES,
+        R.string.defer_efb_copies, 0));
 
     mSettingsList = sl;
   }
