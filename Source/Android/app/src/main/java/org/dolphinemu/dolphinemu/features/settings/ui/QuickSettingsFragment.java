@@ -110,22 +110,23 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
       public void onStopTrackingTouch(SeekBar seekBar) {}
     });
 
-    blast.setOnClickListener(v ->
-{
-  if (!NativeLibrary.IsRunning())
-  {
-    Toast.makeText(requireContext(), "No emulation is running",
-        Toast.LENGTH_SHORT).show();
-    return;
-  }
+        blast.setOnClickListener(v ->
+    {
+      if (!NativeLibrary.IsRunning())
+      {
+        Toast.makeText(requireContext(), "No emulation is running",
+            Toast.LENGTH_SHORT).show();
+        return;
+      }
 
-  int level = intensity.getProgress() + 1;
-  int changed = NativeLibrary.angardManualBlast(level, 0);
+      int level = intensity.getProgress() + 1;
+      int changed = NativeLibrary.angardManualBlast(level, 0);
 
-  Toast.makeText(requireContext(),
-      "ANGARD changed " + changed + " RAM bytes",
-   Toast.LENGTH_SHORT).show();
-});
+      Toast.makeText(requireContext(),
+          "ANGARD changed " + changed + " RAM bytes",
+          Toast.LENGTH_LONG).show();
+    });
+    
     {
       if (!NativeLibrary.IsRunning())
       {
