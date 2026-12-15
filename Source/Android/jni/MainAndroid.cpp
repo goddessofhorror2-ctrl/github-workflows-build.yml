@@ -827,6 +827,18 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_GetCurrentTitleDescriptionUnchecked
 
   return ToJString(env, description);
 }
+JNIEXPORT jint JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_angardManualBlast(JNIEnv*, jclass, jint intensity)
+{
+  u32 changed = 0;
+  Core::RunAsCPUThread([&]() {
+    changed = ANGARD::ManualBlast(
+        Core::System::GetInstance(), static_cast<u32>(intensity),
+        static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()));
+  });
+  return static_cast<jint>(changed);
+}
+
 
 JNIEXPORT void JNICALL
 Java_org_dolphinemu_dolphinemu_NativeLibrary_setNativeTheme(JNIEnv* env, jclass, jstring theme)
