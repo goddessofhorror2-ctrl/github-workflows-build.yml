@@ -7,6 +7,9 @@
 #include <android/native_window_jni.h>
 #include <cstdio>
 #include <cstdlib>
+#include "Core/ANGARD.h"
+#include "Core/System.h"
+#include <chrono>
 #include <jni.h>
 #include <memory>
 #include <mutex>
