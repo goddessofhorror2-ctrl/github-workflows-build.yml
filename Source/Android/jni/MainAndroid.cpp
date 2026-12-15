@@ -848,6 +848,10 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEmergencyStop(
         static_cast<u32>(target));
   });
   return static_cast<jint>(changed);
+  
+{
+  ANGARD::SetEmergencyStop(stopped == JNI_TRUE);
+}
 }
 
 
