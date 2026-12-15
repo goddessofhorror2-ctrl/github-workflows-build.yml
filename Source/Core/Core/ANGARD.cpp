@@ -5,11 +5,14 @@
 #include "Core/ANGARD.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include "Core/HW/Memmap.h"
 
 namespace
 {
+std::atomic<bool> s_emergency_stopped{false};
+
 u64 NextRandom(u64& state)
 {
   if (state == 0)
@@ -48,9 +51,19 @@ u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
 
 namespace ANGARD
 {
+void SetEmergencyStop(bool stopped)
+{
+  s_emergency_stopped.store(stopped);
+}
+
+bool IsEmergencyStopped()
+{
+  return s_emergency_stopped.load();
+}
+
 u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
 {
-  if (!Memory::IsInitialized())
+  if (IsEmergencyStopped() || !Memory::IsInitialized())
     return 0;
 
   intensity = std::clamp(intensity, 1U, 1000U);
