@@ -13,6 +13,7 @@ namespace
 {
 std::atomic<bool> s_emergency_stopped{false};
 std::atomic<u32> s_audio_intensity{0};
+std::atomic<u32> s_corruption_mask{0};
 
 u64 NextRandom(u64& state)
 {
@@ -60,6 +61,31 @@ void SetAudioCorruptionIntensity(u32 intensity)
 u32 GetAudioCorruptionIntensity()
 {
   return s_audio_intensity.load();
+}
+
+void SetCorruptionEnabled(AudioCorruption corruption, bool enabled)
+{
+  const u32 index = static_cast<u32>(corruption);
+
+  if (index >= 4)
+    return;
+
+  const u32 mask = 1U << index;
+
+  if (enabled)
+    s_corruption_mask.fetch_or(mask);
+  else
+    s_corruption_mask.fetch_and(~mask);
+}
+
+bool IsCorruptionEnabled(AudioCorruption corruption)
+{
+  const u32 index = static_cast<u32>(corruption);
+
+  if (index >= 4)
+    return false;
+
+  return (s_corruption_mask.load() & (1U << index)) != 0;
 }
 
 void SetEmergencyStop(bool stopped)
