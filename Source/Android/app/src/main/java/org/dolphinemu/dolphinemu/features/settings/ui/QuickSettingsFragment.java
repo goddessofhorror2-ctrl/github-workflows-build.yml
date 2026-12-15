@@ -1,4 +1,4 @@
-
+```java
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
@@ -110,23 +110,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
       public void onStopTrackingTouch(SeekBar seekBar) {}
     });
 
-        blast.setOnClickListener(v ->
-    {
-      if (!NativeLibrary.IsRunning())
-      {
-        Toast.makeText(requireContext(), "No emulation is running",
-            Toast.LENGTH_SHORT).show();
-        return;
-      }
-
-      int level = intensity.getProgress() + 1;
-      int changed = NativeLibrary.angardManualBlast(level, 0);
-
-      Toast.makeText(requireContext(),
-          "ANGARD changed " + changed + " RAM bytes",
-          Toast.LENGTH_LONG).show();
-    });
-    
+    blast.setOnClickListener(v ->
     {
       if (!NativeLibrary.IsRunning())
       {
@@ -228,3 +212,4 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     mSettingsList = sl;
   }
 }
+```
