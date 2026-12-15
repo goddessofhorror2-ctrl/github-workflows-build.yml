@@ -51,6 +51,14 @@ u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
 }
 }
 
+// Persistent ANGARD engine controller.
+namespace
+{
+ANGARD_SCRATCH::Corruptor s_engine_corruptor;
+ANGARD_SCRATCH::Settings s_engine_settings;
+std::atomic<bool> s_engine_stopped{false};
+}
+
 namespace ANGARD
 {
 void SetAudioCorruptionIntensity(u32 intensity)
@@ -91,6 +99,8 @@ bool IsCorruptionEnabled(AudioCorruption corruption)
 void SetEmergencyStop(bool stopped)
 {
   s_emergency_stopped.store(stopped);
+  s_engine_stopped.store(stopped);
+  s_engine_corruptor.SetEmergencyStop(stopped);
 }
 
 bool IsEmergencyStopped()
@@ -120,5 +130,44 @@ u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
   }
 
   return changed;
+}
+}
+
+// Engine controller functions.
+// Public declarations will be added to ANGARD.h
+// when the native engine API is connected.
+namespace ANGARD_SCRATCH
+{
+void SetEngineSettings(const Settings& settings)
+{
+  s_engine_settings = settings;
+  s_engine_corruptor.SetSettings(s_engine_settings);
+}
+
+void SetEngineList(VectorList type, std::vector<u32> values)
+{
+  s_engine_corruptor.SetList(type, std::move(values));
+}
+
+void SetEngineStopped(bool stopped)
+{
+  s_engine_stopped.store(stopped);
+  s_engine_corruptor.SetEmergencyStop(stopped);
+}
+
+void ResetEngineUnits()
+{
+  s_engine_corruptor.ClearUnits();
+}
+
+u32 RunEngineStep(Memory& memory)
+{
+  if (s_engine_stopped.load() ||
+      s_emergency_stopped.load())
+  {
+    return 0;
+  }
+
+  return s_engine_corruptor.Step(memory);
 }
 }
