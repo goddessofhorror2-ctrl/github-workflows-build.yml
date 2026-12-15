@@ -52,6 +52,8 @@ add_library(core
   ConfigManager.h
   ANGARD.cpp
   ANGARD.h
+	Core.cpp
+  Core.h
   CoreTiming.cpp
   CoreTiming.h
   Debugger/Debugger_SymbolMap.cpp
