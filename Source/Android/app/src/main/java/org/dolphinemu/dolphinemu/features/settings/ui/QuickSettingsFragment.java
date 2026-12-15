@@ -91,7 +91,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     Button blast = view.findViewById(R.id.angard_manual_blast);
     Button emergencyStop = view.findViewById(R.id.angard_emergency_stop);
 
-    intensity.setMax(999);
+    intensity.setMax(19999);
     intensity.setProgress(0);
 
     intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener()
