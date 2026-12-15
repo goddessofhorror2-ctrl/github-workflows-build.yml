@@ -1,7 +1,10 @@
+
 // Copyright 2008 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Core/Core.h"
+#include "Core/ANGARD.h"
+#include "Core/HW/Memmap.h"
 
 #include <algorithm>
 #include <atomic>
@@ -151,6 +154,41 @@ void FrameUpdateOnCPUThread()
 {
   if (NetPlay::IsNetPlayRunning())
     NetPlay::NetPlayClient::SendTimeBase();
+
+  // ANGARD engine runtime — CPU thread only.
+  if (!ANGARD::IsEmergencyStopped() && Memory::IsInitialized())
+  {
+    ANGARD_SCRATCH::Memory angard_memory;
+    angard_memory.size = Memory::GetRamSize();
+
+    angard_memory.read32 = [](u32 address, u32& value) -> bool
+    {
+      const u32 ram_size = Memory::GetRamSize();
+      if (!Memory::m_pRAM || ram_size < sizeof(value) ||
+          address > ram_size - sizeof(value))
+      {
+        return false;
+      }
+
+      std::memcpy(&value, Memory::m_pRAM + address, sizeof(value));
+      return true;
+    };
+
+    angard_memory.write32 = [](u32 address, u32 value) -> bool
+    {
+      const u32 ram_size = Memory::GetRamSize();
+      if (!Memory::m_pRAM || ram_size < sizeof(value) ||
+          address > ram_size - sizeof(value))
+      {
+        return false;
+      }
+
+      std::memcpy(Memory::m_pRAM + address, &value, sizeof(value));
+      return true;
+    };
+
+    ANGARD_SCRATCH::RunEngineStep(angard_memory);
+  }
 }
 
 void OnFrameEnd()
@@ -475,8 +513,8 @@ static void EmuThread(std::unique_ptr<BootParameters> boot, WindowSystemInfo wsi
 
   // The frontend will likely have initialized the controller interface, as it needs
   // it to provide the configuration dialogs. In this case, instead of re-initializing
-  // entirely, we switch the window used for inputs to the render window. This way, the
-  // cursor position is relative to the render window, instead of the main window.
+  // entirely, we switch the window used for inputs to the render window. This way,
+  // the cursor position is relative to the render window, instead of the main window.
   bool init_controllers = false;
   if (!g_controller_interface.IsInit())
   {
@@ -1022,10 +1060,10 @@ void UpdateTitle(u32 ElapseTime)
 
 void Shutdown()
 {
-  // During shutdown DXGI expects us to handle some messages on the UI thread.
+  // During shutdown DXGI expects us to handle some API calls on the main thread.
   // Therefore we can't immediately block and wait for the emu thread to shut
-  // down, so we join the emu thread as late as possible when the UI has already
-  // shut down.
+  // down, so we join with it as late as possible when the UI has already shut
+  // down.
   // For more info read "DirectX Graphics Infrastructure (DXGI): Best Practices"
   // on MSDN.
   if (s_emu_thread.joinable())
