@@ -1,3 +1,4 @@
+
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
@@ -12,6 +13,10 @@ import android.widget.Toast;
 import android.widget.Button;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.LinearLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -36,7 +41,9 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
   private EmulationActivity mActivity;
   private SettingsAdapter mAdapter;
   private ArrayList<SettingsItem> mSettingsList;
+
   private boolean mEmergencyStopped = false;
+  private int mSelectedTarget = 0;
 
   public static QuickSettingsFragment newInstance()
   {
@@ -58,14 +65,16 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
   }
 
   @Override
-  public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
+  public View onCreateView(@NonNull LayoutInflater inflater,
+                           @Nullable ViewGroup container,
                            @Nullable Bundle savedInstanceState)
   {
     return inflater.inflate(R.layout.fragment_quick_settings, container, false);
   }
 
   @Override
-  public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState)
+  public void onViewCreated(@NonNull View view,
+                            @Nullable Bundle savedInstanceState)
   {
     super.onViewCreated(view, savedInstanceState);
 
@@ -80,50 +89,128 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
 
     Resources.Theme theme = getResources().newTheme();
     theme.applyStyle(R.style.QuickSettingsList, true);
-    recyclerView.addItemDecoration(new DividerItemDecoration(ResourcesCompat
-        .getDrawable(getResources(), R.drawable.line_divider, theme)));
+
+    recyclerView.addItemDecoration(new DividerItemDecoration(
+        ResourcesCompat.getDrawable(
+            getResources(), R.drawable.line_divider, theme)));
 
     loadSettingsList();
     showSettingsList(mSettingsList);
 
     SeekBar intensity = view.findViewById(R.id.angard_intensity);
-    TextView intensityLabel = view.findViewById(R.id.angard_intensity_label);
+    TextView intensityLabel =
+        view.findViewById(R.id.angard_intensity_label);
+
     Button blast = view.findViewById(R.id.angard_manual_blast);
-    Button emergencyStop = view.findViewById(R.id.angard_emergency_stop);
+    Button emergencyStop =
+        view.findViewById(R.id.angard_emergency_stop);
+
+    LinearLayout panel = view.findViewById(R.id.angard_panel);
 
     intensity.setMax(19999);
     intensity.setProgress(0);
 
-    intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener()
+    intensity.setOnSeekBarChangeListener(
+        new SeekBar.OnSeekBarChangeListener()
+        {
+          @Override
+          public void onProgressChanged(
+              SeekBar seekBar, int progress, boolean fromUser)
+          {
+            intensityLabel.setText(
+                "Blast intensity: " + (progress + 1));
+          }
+
+          @Override
+          public void onStartTrackingTouch(SeekBar seekBar) {}
+
+          @Override
+          public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+    TextView targetLabel = new TextView(requireContext());
+    targetLabel.setText("CORRUPTION TARGET");
+    targetLabel.setTextColor(0xFFFFFFFF);
+    targetLabel.setTextSize(14);
+    targetLabel.setPadding(0, 12, 0, 4);
+
+    RadioGroup targetSelector = new RadioGroup(requireContext());
+    targetSelector.setOrientation(RadioGroup.HORIZONTAL);
+
+    String[] targets = {"RAM", "EXRAM", "BOTH"};
+
+    for (int i = 0; i < targets.length; i++)
     {
-      @Override
-      public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser)
-      {
-        intensityLabel.setText("Blast intensity: " + (progress + 1));
-      }
+      RadioButton option = new RadioButton(requireContext());
+      option.setId(i + 1);
+      option.setText(targets[i]);
+      option.setTextColor(0xFFFFFFFF);
+      targetSelector.addView(option);
+    }
 
-      @Override
-      public void onStartTrackingTouch(SeekBar seekBar) {}
+    targetSelector.check(1);
 
-      @Override
-      public void onStopTrackingTouch(SeekBar seekBar) {}
+    targetSelector.setOnCheckedChangeListener((group, checkedId) ->
+    {
+      if (checkedId >= 1 && checkedId <= 3)
+        mSelectedTarget = checkedId - 1;
     });
+
+    int blastPosition = panel.indexOfChild(blast);
+
+    panel.addView(targetLabel, blastPosition);
+    panel.addView(targetSelector, blastPosition + 1);
 
     blast.setOnClickListener(v ->
     {
+      if (mEmergencyStopped)
+      {
+        Toast.makeText(requireContext(),
+            "ANGARD is emergency stopped",
+            Toast.LENGTH_SHORT).show();
+        return;
+      }
+
       if (!NativeLibrary.IsRunning())
       {
-        Toast.makeText(requireContext(), "No emulation is running",
+        Toast.makeText(requireContext(),
+            "No emulation is running",
             Toast.LENGTH_SHORT).show();
         return;
       }
 
       int level = intensity.getProgress() + 1;
-      int changed = NativeLibrary.angardManualBlast(level, 0);
+
+      int changed = NativeLibrary.angardManualBlast(
+          level, mSelectedTarget);
 
       Toast.makeText(requireContext(),
           "ANGARD changed " + changed + " RAM bytes",
           Toast.LENGTH_LONG).show();
+    });
+
+    emergencyStop.setOnClickListener(v ->
+    {
+      mEmergencyStopped = !mEmergencyStopped;
+
+      NativeLibrary.angardSetEmergencyStop(mEmergencyStopped);
+
+      if (mEmergencyStopped)
+      {
+        emergencyStop.setText("RESUME CORRUPTION");
+
+        Toast.makeText(requireContext(),
+            "ANGARD emergency stop enabled",
+            Toast.LENGTH_SHORT).show();
+      }
+      else
+      {
+        emergencyStop.setText("EMERGENCY STOP");
+
+        Toast.makeText(requireContext(),
+            "ANGARD corruption resumed",
+            Toast.LENGTH_SHORT).show();
+      }
     });
   }
 
@@ -188,7 +275,8 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
     ArrayList<SettingsItem> sl = new ArrayList<>();
     Context context = getContext();
 
-    sl.add(new SliderSelectorSetting(context, IntSetting.GFX_EFB_SCALE,
+    sl.add(new SliderSelectorSetting(context,
+        IntSetting.GFX_EFB_SCALE,
         R.string.internal_resolution, 0, 0,
         R.array.internalResolutionValues, "x", 0.01f));
 
