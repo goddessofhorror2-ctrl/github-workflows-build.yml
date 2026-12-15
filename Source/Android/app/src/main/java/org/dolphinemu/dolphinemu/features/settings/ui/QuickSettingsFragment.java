@@ -2,8 +2,6 @@
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
 
 import android.content.Context;
 import android.content.res.Resources;
@@ -45,15 +43,28 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
 
   private boolean mEmergencyStopped = false;
   private int mSelectedTarget = 0;
-
-  private final Map<Integer, Boolean> mEngineStates = new HashMap<>();
+  private int mSelectedEngine = 0;
+  private int mSelectedList = 6;
+  private int mIntensity = 1;
 
   private static final int[] ENGINE_IDS =
       {
           R.id.angard_engine_vector,
           R.id.angard_engine_pipe,
           R.id.angard_engine_nightmare,
-          R.id.angard_engine_hellgenie,
+          R.id.angard_engine_hellgenie
+      };
+
+  private static final String[] ENGINE_NAMES =
+      {
+          "VECTOR",
+          "PIPE",
+          "NIGHTMARE",
+          "HELLGENIE"
+      };
+
+  private static final int[] LIST_IDS =
+      {
           R.id.angard_engine_giga,
           R.id.angard_engine_nop,
           R.id.angard_engine_float_math,
@@ -63,12 +74,8 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
           R.id.angard_engine_extended
       };
 
-  private static final String[] ENGINE_NAMES =
+  private static final String[] LIST_NAMES =
       {
-          "VECTOR",
-          "PIPE",
-          "NIGHTMARE",
-          "HELLGENIE",
           "GIGA",
           "NOP",
           "FLOAT MATH",
@@ -77,6 +84,9 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
           "TWO",
           "EXTENDED"
       };
+
+  private Button[] mEngineButtons;
+  private Button[] mListButtons;
 
   public static QuickSettingsFragment newInstance()
   {
@@ -150,8 +160,12 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
           public void onProgressChanged(
               SeekBar seekBar, int progress, boolean fromUser)
           {
+            mIntensity = progress + 1;
             intensityLabel.setText(
-                "Blast intensity: " + (progress + 1));
+                "Blast intensity: " + mIntensity);
+
+            if (fromUser)
+              applyEngineSettings();
           }
 
           @Override
@@ -214,10 +228,8 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
         return;
       }
 
-      int level = intensity.getProgress() + 1;
-
       int changed = NativeLibrary.angardManualBlast(
-          level, mSelectedTarget);
+          mIntensity, mSelectedTarget);
 
       Toast.makeText(requireContext(),
           "ANGARD changed " + changed + " RAM bytes",
@@ -245,50 +257,130 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
         Toast.makeText(requireContext(),
             "ANGARD corruption resumed",
             Toast.LENGTH_SHORT).show();
+
+        applyEngineSettings();
       }
     });
   }
 
   private void setupEngineButtons(View view)
   {
+    mEngineButtons = new Button[ENGINE_IDS.length];
+
     for (int i = 0; i < ENGINE_IDS.length; i++)
     {
-      final int engineId = ENGINE_IDS[i];
-      final String engineName = ENGINE_NAMES[i];
+      final int engineIndex = i;
+      Button button = view.findViewById(ENGINE_IDS[i]);
 
-      Button engineButton = view.findViewById(engineId);
+      mEngineButtons[i] = button;
 
-      if (engineButton == null)
+      if (button == null)
         continue;
 
-      mEngineStates.put(engineId, false);
-
-      engineButton.setText(engineName + " OFF");
-      engineButton.setAlpha(0.65f);
-
-      engineButton.setOnClickListener(v ->
+      button.setOnClickListener(v ->
       {
-        boolean enabled =
-            !Boolean.TRUE.equals(mEngineStates.get(engineId));
-
-        mEngineStates.put(engineId, enabled);
-
-        if (enabled)
+        if (mEmergencyStopped)
         {
-          engineButton.setText(engineName + " ON");
-          engineButton.setAlpha(1.0f);
+          Toast.makeText(requireContext(),
+              "ANGARD is emergency stopped",
+              Toast.LENGTH_SHORT).show();
+          return;
         }
-        else
-        {
-          engineButton.setText(engineName + " OFF");
-          engineButton.setAlpha(0.65f);
-        }
+
+        mSelectedEngine = engineIndex;
+        applyEngineSettings();
+        updateEngineButtonStates();
 
         Toast.makeText(requireContext(),
-            engineName + (enabled ? " selected" : " disabled")
-                + " — native engine connection pending",
+            ENGINE_NAMES[engineIndex] + " engine selected",
             Toast.LENGTH_SHORT).show();
       });
+    }
+
+    mListButtons = new Button[LIST_IDS.length];
+
+    for (int i = 0; i < LIST_IDS.length; i++)
+    {
+      final int listIndex = i;
+      Button button = view.findViewById(LIST_IDS[i]);
+
+      mListButtons[i] = button;
+
+      if (button == null)
+        continue;
+
+      button.setOnClickListener(v ->
+      {
+        if (mEmergencyStopped)
+        {
+          Toast.makeText(requireContext(),
+              "ANGARD is emergency stopped",
+              Toast.LENGTH_SHORT).show();
+          return;
+        }
+
+        mSelectedList = listIndex;
+        applyEngineSettings();
+        updateListButtonStates();
+
+        Toast.makeText(requireContext(),
+            LIST_NAMES[listIndex] + " list selected",
+            Toast.LENGTH_SHORT).show();
+      });
+    }
+
+    updateEngineButtonStates();
+    updateListButtonStates();
+    applyEngineSettings();
+  }
+
+  private void applyEngineSettings()
+  {
+    if (mEmergencyStopped)
+      return;
+
+    NativeLibrary.angardSetEngine(
+        mSelectedEngine,
+        mSelectedList,
+        mSelectedList,
+        mIntensity);
+  }
+
+  private void updateEngineButtonStates()
+  {
+    if (mEngineButtons == null)
+      return;
+
+    for (int i = 0; i < mEngineButtons.length; i++)
+    {
+      Button button = mEngineButtons[i];
+
+      if (button == null)
+        continue;
+
+      boolean selected = i == mSelectedEngine;
+
+      button.setText(ENGINE_NAMES[i] + (selected ? " ON" : " OFF"));
+      button.setAlpha(selected ? 1.0f : 0.65f);
+    }
+  }
+
+  private void updateListButtonStates()
+  {
+    if (mListButtons == null)
+      return;
+
+    for (int i = 0; i < mListButtons.length; i++)
+    {
+      Button button = mListButtons[i];
+
+      if (button == null)
+        continue;
+
+      boolean selected = i == mSelectedList;
+
+      button.setText(LIST_NAMES[i] + (selected ? " ON" : " OFF"));
+      button.setAlpha(selected ? 1.0f : 0.65f);
     }
   }
 
