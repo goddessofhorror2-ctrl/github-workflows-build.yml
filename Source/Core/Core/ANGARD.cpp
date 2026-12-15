@@ -66,7 +66,7 @@ u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
   if (IsEmergencyStopped() || !Memory::IsInitialized())
     return 0;
 
-  intensity = std::clamp(intensity, 1U, 1000U);
+  intensity = std::clamp(intensity, 1U, 20000U);
 
   u32 changed = 0;
 
