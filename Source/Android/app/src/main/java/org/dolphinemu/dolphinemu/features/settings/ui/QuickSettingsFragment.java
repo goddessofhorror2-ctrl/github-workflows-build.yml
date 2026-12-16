@@ -1,3 +1,4 @@
+
 package org.dolphinemu.dolphinemu.features.settings.ui;
 
 import java.util.ArrayList;
@@ -41,6 +42,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
   private ArrayList<SettingsItem> mSettingsList;
 
   private boolean mEmergencyStopped = false;
+  private boolean mAudioCorruptionEnabled = false;
   private int mSelectedTarget = 0;
   private int mSelectedEngine = 0;
   private int mSelectedList = 6;
@@ -144,6 +146,7 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
         view.findViewById(R.id.angard_intensity_label);
 
     Button blast = view.findViewById(R.id.angard_manual_blast);
+    Button corruptAudio = view.findViewById(R.id.angard_corrupt_audio);
     Button emergencyStop =
         view.findViewById(R.id.angard_emergency_stop);
 
@@ -245,8 +248,64 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
           mIntensity, mSelectedTarget);
 
       Toast.makeText(requireContext(),
-          "ANGARD changed " + changed + " RAM bytes",
+          "ANGARD changed " + changed + " memory bytes",
           Toast.LENGTH_LONG).show();
+    });
+
+    corruptAudio.setOnClickListener(v ->
+    {
+      if (mEmergencyStopped)
+      {
+        Toast.makeText(requireContext(),
+            "ANGARD is emergency stopped",
+            Toast.LENGTH_SHORT).show();
+        return;
+      }
+
+      if (!NativeLibrary.IsRunning())
+      {
+        Toast.makeText(requireContext(),
+            "No emulation is running",
+            Toast.LENGTH_SHORT).show();
+        return;
+      }
+
+      if (!mAudioCorruptionEnabled)
+      {
+        if (mIntensity == 0)
+        {
+          Toast.makeText(requireContext(),
+              "Intensity is 0 — nothing to corrupt",
+              Toast.LENGTH_SHORT).show();
+          return;
+        }
+
+        int audioIntensity = Math.abs(mIntensity) * 80;
+
+        NativeLibrary.angardSetAudioCorruptionIntensity(audioIntensity);
+
+        int changed = NativeLibrary.angardManualBlast(
+            mIntensity, mSelectedTarget);
+
+        mAudioCorruptionEnabled = true;
+        corruptAudio.setText("STOP AUDIO CORRUPTION");
+
+        Toast.makeText(requireContext(),
+            "Audio corruption enabled. Changed " + changed
+                + " memory bytes.",
+            Toast.LENGTH_LONG).show();
+      }
+      else
+      {
+        NativeLibrary.angardSetAudioCorruptionIntensity(0);
+
+        mAudioCorruptionEnabled = false;
+        corruptAudio.setText("CORRUPT AUDIO");
+
+        Toast.makeText(requireContext(),
+            "Audio corruption disabled",
+            Toast.LENGTH_SHORT).show();
+      }
     });
 
     emergencyStop.setOnClickListener(v ->
@@ -257,6 +316,10 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
 
       if (mEmergencyStopped)
       {
+        NativeLibrary.angardSetAudioCorruptionIntensity(0);
+        mAudioCorruptionEnabled = false;
+        corruptAudio.setText("CORRUPT AUDIO");
+
         emergencyStop.setText("RESUME CORRUPTION");
 
         Toast.makeText(requireContext(),
