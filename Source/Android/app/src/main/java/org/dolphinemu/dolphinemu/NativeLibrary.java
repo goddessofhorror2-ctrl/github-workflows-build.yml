@@ -1,3 +1,4 @@
+
 /*
  * Copyright 2013 Dolphin Emulator Project
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -335,6 +336,9 @@ public final class NativeLibrary
   public static native boolean CheckIntegrity(String packageName, String label);
 
   public static native int angardManualBlast(int intensity, int target);
+
+  // Controls the live ANGARD audio corruption intensity.
+  public static native void angardSetAudioCorruptionIntensity(int intensity);
 
   public static native void angardSetEmergencyStop(boolean stopped);
 
