@@ -1,4 +1,3 @@
-
 // Copyright 2008 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -191,110 +190,67 @@ unsigned int Mixer::Mix(short* samples, unsigned int num_samples)
     m_is_stretching = false;
   }
 
-  // ANGARD audio corruption.
-  // All effects run after audio stretching so both output paths are covered.
+  // ANGARD continuous audio corruption.
+  // Effects run after audio stretching so both output paths are covered.
   const u32 intensity = ANGARD::GetAudioCorruptionIntensity();
+  const bool stopped = ANGARD::IsEmergencyStopped();
 
-  if (!ANGARD::IsEmergencyStopped() && intensity > 0 && m_sampleRate > 0)
+  if (!stopped && intensity > 0 && m_sampleRate > 0)
   {
     constexpr float PI = 3.14159265358979323846f;
     constexpr u32 REVERB_SIZE = 16384;
-    constexpr u32 REVERB_DELAY = 4096;
+    constexpr float REVERB_FEEDBACK = 0.16f;
 
     const float strength =
         static_cast<float>(std::min(intensity, 20000U)) / 20000.0f;
-
-    const float tone_volume = 1800.0f * strength;
-    const float reverb_amount = 0.20f * strength;
-    const float feedback = 0.22f;
-
-    auto next_random = [this]() -> u32 {
-      u32& state = m_angard_random_state;
-
-      if (state == 0)
-        state = 0xA341316CU;
-
-      state ^= state << 13;
-      state ^= state >> 17;
-      state ^= state << 5;
-
-      return state;
-    };
-
+    const float tone_volume = 500.0f + 1800.0f * strength;
+    const float reverb_amount = 0.10f + 0.30f * strength;
+    const float distortion = 1.0f + 14.0f * strength;
     u32 reverb_position = m_angard_reverb_position % REVERB_SIZE;
 
     for (u32 frame = 0; frame < num_samples; ++frame)
     {
-      // Pick a new fixed alarm frequency occasionally.
-      // There is no continuous pitch modulation or pitch wobble.
-      if ((frame & 255U) == 0)
-      {
-        const u32 random_value = next_random();
+      // A continuous, intensity-scaled tone with slow pitch movement.
+      const float wobble = std::sin(m_angard_tone_phase * 0.13f) * 550.0f;
+      const float frequency =
+          std::clamp(1900.0f + wobble + strength * 1700.0f, 450.0f, 6500.0f);
+      const float tone = std::sin(m_angard_tone_phase) * tone_volume;
 
-        if (m_angard_tone_samples_remaining == 0 &&
-            random_value % 10000U < static_cast<u32>(strength * 650.0f))
-        {
-          m_angard_tone_frequency = 2800U + (next_random() % 1401U);
-          m_angard_tone_samples_remaining =
-              m_sampleRate / 12U + (next_random() % std::max(1U, m_sampleRate / 12U));
-          m_angard_tone_phase = 0.0f;
-        }
-      }
+      m_angard_tone_phase +=
+          2.0f * PI * frequency / static_cast<float>(m_sampleRate);
+      if (m_angard_tone_phase >= 2.0f * PI)
+        m_angard_tone_phase -= 2.0f * PI;
 
-      float tone = 0.0f;
-
-      if (m_angard_tone_samples_remaining > 0)
-      {
-        tone = std::sin(m_angard_tone_phase) * tone_volume;
-
-        m_angard_tone_phase +=
-            2.0f * PI * static_cast<float>(m_angard_tone_frequency) /
-            static_cast<float>(m_sampleRate);
-
-        if (m_angard_tone_phase >= 2.0f * PI)
-          m_angard_tone_phase -= 2.0f * PI;
-
-        --m_angard_tone_samples_remaining;
-      }
-
-      // Rare short digital crackles and one-frame dropouts.
-      const bool crackle =
-          ((frame & 1023U) == 0) &&
-          (next_random() % 10000U < static_cast<u32>(strength * 220.0f));
-
-      const bool dropout =
-          ((frame & 2047U) == 0) &&
-          (next_random() % 10000U < static_cast<u32>(strength * 80.0f));
+      // Regular short interference bursts make the effect consistently audible.
+      const bool interference = (frame & 127U) < 12U;
 
       for (u32 channel = 0; channel < 2; ++channel)
       {
         const u32 index = frame * 2U + channel;
         const float dry = static_cast<float>(samples[index]);
+        const float delayed = m_angard_reverb_buffer[reverb_position];
 
-        const float delayed =
-            m_angard_reverb_buffer[reverb_position];
+        float output = dry + delayed * reverb_amount + tone;
+        output = std::round(output / distortion) * distortion;
 
-        float output = dry + delayed * reverb_amount;
-
-        m_angard_reverb_buffer[reverb_position] =
-            dry + delayed * feedback;
-
-        if (crackle)
+        if (interference)
         {
-          const float noise =
-              static_cast<float>(static_cast<s32>(next_random() & 65535U) - 32768);
+          m_angard_random_state ^= m_angard_random_state << 13;
+          m_angard_random_state ^= m_angard_random_state >> 17;
+          m_angard_random_state ^= m_angard_random_state << 5;
+          if (m_angard_random_state == 0)
+            m_angard_random_state = 0xA341316CU;
 
-          output += noise * 0.10f * strength;
+          const float noise =
+              static_cast<float>(static_cast<s32>(m_angard_random_state & 65535U) -
+                                 32768);
+          output += noise * (0.025f + strength * 0.075f);
         }
 
-        output += tone;
-
-        if (dropout)
-          output *= 0.15f;
-
-        // Keep the final digital signal below full-scale clipping.
+        // Bound both feedback and output to prevent runaway audio values.
+        m_angard_reverb_buffer[reverb_position] =
+            std::clamp(dry + delayed * REVERB_FEEDBACK, -30000.0f, 30000.0f);
         output = std::clamp(output, -30000.0f, 30000.0f);
-
         samples[index] = static_cast<short>(output);
 
         reverb_position = (reverb_position + 1U) % REVERB_SIZE;
@@ -303,13 +259,12 @@ unsigned int Mixer::Mix(short* samples, unsigned int num_samples)
 
     m_angard_reverb_position = reverb_position;
   }
-  else if (ANGARD::IsEmergencyStopped())
+  else if (stopped || intensity == 0)
   {
     m_angard_tone_samples_remaining = 0;
     m_angard_reverb_buffer.fill(0.0f);
     m_angard_reverb_position = 0;
   }
-
   return num_samples;
 }
 
