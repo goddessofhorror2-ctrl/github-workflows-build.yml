@@ -1,4 +1,3 @@
-
 // Copyright 2003 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -7,6 +6,7 @@
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include "Core/ANGARD.h"
 #include "Core/System.h"
@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "Common/AndroidAnalytics.h"
 #include "Common/Assert.h"
@@ -42,6 +43,7 @@
 #include "Core/Core.h"
 #include "Core/DolphinAnalytics.h"
 #include "Core/HW/DVD/DVDInterface.h"
+#include "Core/HW/Memmap.h"
 #include "Core/HW/Wiimote.h"
 #include "Core/HW/WiimoteReal/WiimoteReal.h"
 #include "Core/Host.h"
@@ -854,4 +856,117 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_setNativeTheme(JNIEnv* env, jclass,
     AndroidTheme::Set(themeString);
     env->ReleaseStringUTFChars(theme, themeString);
 }
+
+JNIEXPORT jlong JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_GetMemoryRegionSize(JNIEnv*, jclass, jint region)
+{
+  jlong size = 0;
+
+  if (!Core::IsRunningAndStarted())
+    return size;
+
+  Core::RunAsCPUThread([&]() {
+    if (!Memory::IsInitialized())
+      return;
+
+    if (region == 0)
+      size = static_cast<jlong>(Memory::GetRamSizeReal());
+    else if (region == 1 && Memory::m_pEXRAM)
+      size = static_cast<jlong>(Memory::GetExRamSizeReal());
+  });
+
+  return size;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_ReadMemoryRegion(
+    JNIEnv* env, jclass, jint region, jint offset, jint length)
+{
+  constexpr jint MAX_READ_LENGTH = 4096;
+
+  if (offset < 0 || length <= 0 || length > MAX_READ_LENGTH || (region != 0 && region != 1))
+    return nullptr;
+
+  if (!Core::IsRunningAndStarted())
+    return nullptr;
+
+  std::vector<jbyte> bytes(static_cast<size_t>(length));
+  bool success = false;
+
+  Core::RunAsCPUThread([&]() {
+    if (!Memory::IsInitialized())
+      return;
+
+    u8* memory = nullptr;
+    u32 memory_size = 0;
+
+    if (region == 0)
+    {
+      memory = Memory::m_pRAM;
+      memory_size = Memory::GetRamSizeReal();
+    }
+    else
+    {
+      memory = Memory::m_pEXRAM;
+      memory_size = Memory::GetExRamSizeReal();
+    }
+
+    if (!memory || static_cast<u64>(offset) + static_cast<u64>(length) > memory_size)
+      return;
+
+    std::memcpy(bytes.data(), memory + offset, static_cast<size_t>(length));
+    success = true;
+  });
+
+  if (!success)
+    return nullptr;
+
+  jbyteArray result = env->NewByteArray(length);
+  if (!result)
+    return nullptr;
+
+  env->SetByteArrayRegion(result, 0, length, bytes.data());
+  return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_WriteMemoryRegionByte(
+    JNIEnv*, jclass, jint region, jint offset, jint value)
+{
+  if (offset < 0 || value < 0 || value > 255 || (region != 0 && region != 1))
+    return JNI_FALSE;
+
+  if (!Core::IsRunningAndStarted())
+    return JNI_FALSE;
+
+  bool success = false;
+
+  Core::RunAsCPUThread([&]() {
+    if (!Memory::IsInitialized())
+      return;
+
+    u8* memory = nullptr;
+    u32 memory_size = 0;
+
+    if (region == 0)
+    {
+      memory = Memory::m_pRAM;
+      memory_size = Memory::GetRamSizeReal();
+    }
+    else
+    {
+      memory = Memory::m_pEXRAM;
+      memory_size = Memory::GetExRamSizeReal();
+    }
+
+    if (!memory || static_cast<u64>(offset) >= memory_size)
+      return;
+
+    memory[offset] = static_cast<u8>(value);
+    success = true;
+  });
+
+  return success ? JNI_TRUE : JNI_FALSE;
+}
+
 }
