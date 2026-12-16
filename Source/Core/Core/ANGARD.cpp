@@ -27,15 +27,18 @@ u64 NextRandom(u64& state)
   return state * 0x2545F4914F6CDD1DULL;
 }
 
-u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
+u32 BlastRegion(u8* memory, u32 size, s32 intensity, u64& seed)
 {
-  if (!memory || size <= 0x1000)
+  if (!memory || size <= 0x1000 || intensity == 0)
     return 0;
 
   const u32 usable = size - 0x1000;
+  const u32 operations =
+      static_cast<u32>(intensity < 0 ? -intensity : intensity);
+
   u32 changed = 0;
 
-  for (u32 i = 0; i < intensity; ++i)
+  for (u32 i = 0; i < operations; ++i)
   {
     const u32 offset =
         0x1000 + static_cast<u32>(NextRandom(seed) % usable);
@@ -43,8 +46,15 @@ u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
     const u8 bit =
         static_cast<u8>(1U << (NextRandom(seed) & 7));
 
-    memory[offset] ^= bit;
-    ++changed;
+    const u8 old_value = memory[offset];
+
+    if (intensity > 0)
+      memory[offset] |= bit;
+    else
+      memory[offset] &= static_cast<u8>(~bit);
+
+    if (memory[offset] != old_value)
+      ++changed;
   }
 
   return changed;
@@ -113,20 +123,28 @@ u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
   if (IsEmergencyStopped() || !Memory::IsInitialized())
     return 0;
 
-  intensity = std::clamp(intensity, 1U, 20000U);
+  // Preserve the signed value passed through the existing JNI u32 interface.
+  const s32 signed_intensity = static_cast<s32>(intensity);
+
+  if (signed_intensity == 0)
+    return 0;
+
+  // Keep manual corruption within the requested -250 to +250 range.
+  const s32 safe_intensity =
+      std::clamp(signed_intensity, -250, 250);
 
   u32 changed = 0;
 
   if (target == 0 || target == 2)
   {
     changed += BlastRegion(
-        Memory::m_pRAM, Memory::GetRamSize(), intensity, seed);
+        Memory::m_pRAM, Memory::GetRamSize(), safe_intensity, seed);
   }
 
   if (target == 1 || target == 2)
   {
     changed += BlastRegion(
-        Memory::m_pEXRAM, Memory::GetExRamSize(), intensity, seed);
+        Memory::m_pEXRAM, Memory::GetExRamSize(), safe_intensity, seed);
   }
 
   return changed;
@@ -134,8 +152,6 @@ u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
 }
 
 // Engine controller functions.
-// Public declarations will be added to ANGARD.h
-// when the native engine API is connected.
 namespace ANGARD_SCRATCH
 {
 void SetEngineSettings(const Settings& settings)
@@ -171,3 +187,4 @@ u32 RunEngineStep(Memory& memory)
   return s_engine_corruptor.Step(memory);
 }
 }
+```
