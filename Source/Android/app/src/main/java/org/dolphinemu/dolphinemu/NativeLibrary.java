@@ -1,4 +1,3 @@
-
 /*
  * Copyright 2013 Dolphin Emulator Project
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -256,48 +255,14 @@ public final class NativeLibrary
    */
   public static final String TouchScreenDevice = "Touchscreen";
 
-  /**
-   * Handles button press events for a gamepad.
-   *
-   * @param Device The input descriptor of the gamepad.
-   * @param Button Key code identifying which button was pressed.
-   * @param Action Mask identifying which action is happening (button pressed down, or button released).
-   * @return If we handled the button press.
-   */
   public static native boolean onGamePadEvent(String Device, int Button, int Action);
 
-  /**
-   * Handles gamepad movement events.
-   *
-   * @param Device The device ID of the gamepad.
-   * @param Axis   The axis ID
-   * @param Value  The value of the axis represented by the given ID.
-   */
   public static native void onGamePadMoveEvent(String Device, int Axis, float Value);
 
-  /**
-   * Handles hotkeys events
-   *
-   * @param HotkeyId      ID of the hotkey to toggle.
-   * @param showMessage   Display an OSD message on hotkey toggle.
-   * @return              The state of the toggled hotkey.
-   */
   public static native boolean onHotkeyEvent(int HotkeyId, boolean showMessage);
 
-  /**
-   * Retrieves hotkey's state
-   *
-   * @param HotkeyId  ID of the hotkey to get the state of.
-   * @return          The state of the toggled hotkey.
-   */
   public static native boolean getHotkeyState(int HotkeyId);
 
-  /**
-   * Rumble sent from native. Currently only supports phone rumble.
-   *
-   * @param padID Ignored for now. Future use would be to pass rumble to a connected controller
-   * @param state Ignored for now since phone rumble can't just be 'turned' on/off
-   */
   @Keep
   public static void rumble(int padID, double state)
   {
@@ -314,69 +279,26 @@ public final class NativeLibrary
   public static native void SetMotionSensorsEnabled(boolean accelerometerEnabled,
           boolean gyroscopeEnabled);
 
-  // Angle is in radians and should be non-negative
   public static native double GetInputRadiusAtAngle(int emu_pad_id, int stick, double angle);
 
-  /**
-   * Gets the Dolphin version string.
-   *
-   * @return the Dolphin version string.
-   */
   public static native String GetVersionString();
 
   public static native String GetGitRevision();
 
-  /**
-   * Saves a screen capture of the game
-   */
   public static native void SaveScreenShot();
 
-  /**
-   * Saves a game state to the slot number.
-   *
-   * @param slot The slot location to save state to.
-   * @param wait If false, returns as early as possible.
-   *             If true, returns once the savestate has been written to disk.
-   */
   public static native void SaveState(int slot, boolean wait);
 
-  /**
-   * Saves a game state to the specified path.
-   *
-   * @param path The path to save state to.
-   * @param wait If false, returns as early as possible.
-   *             If true, returns once the savestate has been written to disk.
-   */
   public static native void SaveStateAs(String path, boolean wait);
 
-  /**
-   * Loads a game state from the slot number.
-   *
-   * @param slot The slot location to load state from.
-   */
   public static native void LoadState(int slot);
 
-  /**
-   * Loads a game state from the specified path.
-   *
-   * @param path The path to load state from.
-   */
   public static native void LoadStateAs(String path);
 
-  /**
-   * Returns when the savestate in the given slot was created, or 0 if the slot is empty.
-   */
   public static native long GetUnixTimeOfStateSlot(int slot);
 
-  /**
-   * Sets the current working user directory
-   * If not set, it auto-detects a location
-   */
   public static native void SetUserDirectory(String directory);
 
-  /**
-   * Returns the current working user directory
-   */
   public static native String GetUserDirectory();
 
   public static native int DefaultCPUCore();
@@ -389,45 +311,21 @@ public final class NativeLibrary
 
   public static native void UpdateGCAdapterScanThread();
 
-  /**
-   * Initializes the native parts of the app.
-   *
-   * Should be called at app start before running any other native code
-   * (other than the native methods in DirectoryInitialization).
-   */
   public static native void Initialize();
 
-  /**
-   * Tells analytics that Dolphin has been started.
-   *
-   * Since users typically don't explicitly close Android apps, it's appropriate to
-   * call this not only when the app starts but also when the user returns to the app
-   * after not using it for a significant amount of time.
-   */
   public static native void ReportStartToAnalytics();
 
   public static native void GenerateNewStatisticsId();
 
-  /**
-   * Begins emulation.
-   */
   public static native void Run(String[] path, boolean riivolution);
 
-  /**
-   * Begins emulation from the specified savestate.
-   */
-   
   public static native void Run(String[] path, boolean riivolution, String savestatePath,
           boolean deleteSavestate);
 
-  /**
-   * Begins emulation of the System Menu.
-   */
   public static native void RunSystemMenu();
 
   public static native void ChangeDisc(String path);
 
-  // Surface Handling
   public static native void SurfaceChanged(Surface surf);
 
   public static native void SurfaceDestroyed();
@@ -443,57 +341,34 @@ public final class NativeLibrary
   public static native void angardSetEngine(
           int engine, int limiter, int value, int intensity);
 
-  /**
-   * Unpauses emulation from a paused state.
-   */
+  // Live RAM and EXRAM access for the ANGARD hex editor.
+  // Region 0 = RAM, Region 1 = EXRAM.
+  public static native long GetMemoryRegionSize(int region);
+
+  public static native byte[] ReadMemoryRegion(int region, int offset, int length);
+
+  public static native boolean WriteMemoryRegionByte(int region, int offset, int value);
+
   public static native void UnPauseEmulation();
 
-  /**
-   * Pauses emulation.
-   */
   public static native void PauseEmulation();
 
-  /**
-   * Stops emulation.
-   */
   public static native void StopEmulation();
 
-  /**
-   * Ensures that IsRunning will return true from now on until emulation exits.
-   * (If this is not called, IsRunning will start returning true at some point
-   * after calling Run.) 
-   */
   public static native void SetIsBooting();
 
-  /**
-   * Returns true if emulation is running (or is paused).
-   */
   public static native boolean IsRunning();
 
   public static native boolean IsRunningAndStarted();
 
   public static native boolean IsRunningAndUnpaused();
 
-  /**
-   * Enables or disables CPU block profiling
-   *
-   * @param enable
-   */
   public static native void SetProfiling(boolean enable);
 
-  /**
-   * Writes out the block profile results
-   */
   public static native void WriteProfileResults();
 
-  /**
-   * Native EGL functions not exposed by Java bindings
-   **/
   public static native void eglBindAPI(int api);
 
-  /**
-   * Provides a way to refresh the connections on Wiimotes
-   */
   public static native void RefreshWiimotes();
 
   public static native void ReloadWiimoteConfig();
@@ -561,8 +436,6 @@ public final class NativeLibrary
     }
     else
     {
-      // We can't use AlertMessages unless we have a non-null activity reference
-      // and are allowed to block. As a fallback, we can use toasts.
       if (emulationActivity == null || nonBlocking)
       {
         new Handler(Looper.getMainLooper()).post(
@@ -578,8 +451,6 @@ public final class NativeLibrary
           FragmentManager fragmentManager = emulationActivity.getSupportFragmentManager();
           if (fragmentManager.isStateSaved())
           {
-            // The activity is being destroyed, so we can't use the AlertMessage.
-            // Fall back to a toast.
             Toast.makeText(emulationActivity, text, Toast.LENGTH_LONG).show();
             NotifyAlertMessageLock();
           }
@@ -590,7 +461,6 @@ public final class NativeLibrary
           }
         });
 
-        // Wait for the lock to notify that it is complete.
         synchronized (sAlertMessageLock)
         {
           try
@@ -634,7 +504,6 @@ public final class NativeLibrary
   public static void clearEmulationActivity()
   {
     Log.verbose("[NativeLibrary] Unregistering EmulationActivity.");
-
     sEmulationActivity.clear();
   }
 
