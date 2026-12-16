@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
 import android.util.SparseIntArray;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
@@ -19,6 +20,7 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -49,6 +51,7 @@ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment;
 import org.dolphinemu.dolphinemu.model.AppTheme;
 import org.dolphinemu.dolphinemu.overlay.InputOverlay;
 import org.dolphinemu.dolphinemu.overlay.InputOverlayPointer;
+import org.dolphinemu.dolphinemu.ui.HexEditorOverlay;
 import org.dolphinemu.dolphinemu.ui.main.MainPresenter;
 import org.dolphinemu.dolphinemu.utils.ContinueLaunchCallback;
 import org.dolphinemu.dolphinemu.utils.ControllerMappingHelper;
@@ -70,6 +73,7 @@ public final class EmulationActivity extends AppCompatActivity
   public static final int REQUEST_CHANGE_DISC = 1;
 
   private EmulationFragment mEmulationFragment;
+  private HexEditorOverlay mHexEditorOverlay;
 
   private SharedPreferences mPreferences;
   private MotionListener mMotionListener;
@@ -331,6 +335,23 @@ public final class EmulationActivity extends AppCompatActivity
     AppTheme.applyTheme(this);
     setContentView(R.layout.activity_emulation);
 
+    // ANGARD: Attach the always-visible live RAM/EXRAM hex editor.
+    mHexEditorOverlay = new HexEditorOverlay(this);
+
+    float density = getResources().getDisplayMetrics().density;
+    int screenWidth = getResources().getDisplayMetrics().widthPixels;
+    int overlayWidth = Math.min((int) (340 * density), screenWidth - (int) (16 * density));
+
+    FrameLayout.LayoutParams hexParams = new FrameLayout.LayoutParams(
+            overlayWidth,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP | Gravity.END);
+
+    hexParams.setMargins(0, (int) (8 * density), (int) (8 * density), 0);
+
+    FrameLayout root = findViewById(R.id.frame_content);
+    root.addView(mHexEditorOverlay, hexParams);
+
     // Find or create the EmulationFragment
     mEmulationFragment = (EmulationFragment) getSupportFragmentManager()
             .findFragmentById(R.id.frame_emulation_fragment);
@@ -382,6 +403,9 @@ public final class EmulationActivity extends AppCompatActivity
   {
     super.onResume();
 
+    if (mHexEditorOverlay != null)
+      mHexEditorOverlay.startRefreshing();
+
     // Only android 9+ support this feature.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
     {
@@ -404,6 +428,9 @@ public final class EmulationActivity extends AppCompatActivity
   @Override
   protected void onPause()
   {
+    if (mHexEditorOverlay != null)
+      mHexEditorOverlay.stopRefreshing();
+
     super.onPause();
     mMotionListener.disable();
   }
@@ -441,6 +468,9 @@ public final class EmulationActivity extends AppCompatActivity
   @Override
   protected void onDestroy()
   {
+    if (mHexEditorOverlay != null)
+      mHexEditorOverlay.stopRefreshing();
+
     super.onDestroy();
     mSettings.close();
   }
@@ -1372,4 +1402,4 @@ public final class EmulationActivity extends AppCompatActivity
   {
     mEmulationFragment.refreshHotkeyOverlay();
   }
-}
+              }
