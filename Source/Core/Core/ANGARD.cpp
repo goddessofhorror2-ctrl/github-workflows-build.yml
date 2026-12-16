@@ -187,4 +187,3 @@ u32 RunEngineStep(Memory& memory)
   return s_engine_corruptor.Step(memory);
 }
 }
-```
