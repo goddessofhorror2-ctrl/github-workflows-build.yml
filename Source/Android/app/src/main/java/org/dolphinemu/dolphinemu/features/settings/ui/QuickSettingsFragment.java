@@ -173,7 +173,16 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
             intensityLabel.setText("Blast intensity: " + intensityText);
 
             if (fromUser)
+            {
               applyEngineSettings();
+
+              // Keep audio corruption intensity synchronized with the slider.
+              if (mAudioCorruptionEnabled && !mEmergencyStopped)
+              {
+                NativeLibrary.angardSetAudioCorruptionIntensity(
+                    Math.abs(mIntensity) * 80);
+              }
+            }
           }
 
           @Override
