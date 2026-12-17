@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -39,12 +40,25 @@ bool IsCorruptionEnabled(AudioCorruption corruption);
 u32 ManualBlast(Core::System& system, u32 intensity, u64 seed, u32 target);
 }
 
-// ANGARD engine prototype
 namespace ANGARD_SCRATCH
 {
 using u8 = uint8_t;
 using u32 = uint32_t;
 using u64 = uint64_t;
+
+// Global emergency stop.
+// OFF by default. Set to true to stop all engine steps.
+inline std::atomic<bool> g_emergency_stop{false};
+
+inline void SetEngineEmergencyStop(bool stopped)
+{
+  g_emergency_stop.store(stopped);
+}
+
+inline bool IsEngineEmergencyStopped()
+{
+  return g_emergency_stop.load();
+}
 
 struct Memory
 {
@@ -150,17 +164,21 @@ public:
 
   u32 Step(Memory& memory)
   {
-    if (m_stopped || !memory.read32 || !memory.write32)
+    if (m_stopped || IsEngineEmergencyStopped() ||
+        !memory.read32 || !memory.write32)
       return 0;
 
     switch (m_settings.engine)
     {
     case Engine::Vector:
       return VectorBlast(memory);
+
     case Engine::Nightmare:
       return NightmareBlast(memory);
+
     case Engine::Hellgenie:
       return HellgenieStep(memory);
+
     case Engine::Pipe:
       return PipeStep(memory);
     }
@@ -185,22 +203,92 @@ private:
     return static_cast<u32>(Random() % (memory.size - 3));
   }
 
+  // Shared byte-level corruption and verification helper.
+  // Every byte must differ from its value before the operation.
+  // Retries are bounded to avoid freezing the emulation thread.
+  bool WriteDifferent(Memory& memory, u32 address, u32 replacement)
+  {
+    if (!memory.Valid(address))
+      return false;
+
+    constexpr u32 MAX_WRITE_ATTEMPTS = 8;
+
+    for (u32 attempt = 0; attempt < MAX_WRITE_ATTEMPTS; ++attempt)
+    {
+      if (m_stopped || IsEngineEmergencyStopped())
+        return false;
+
+      u32 original = 0;
+
+      if (!memory.read32(address, original))
+        return false;
+
+      u8 original_bytes[4];
+      u8 replacement_bytes[4];
+
+      std::memcpy(original_bytes, &original, sizeof(original_bytes));
+      std::memcpy(replacement_bytes, &replacement, sizeof(replacement_bytes));
+
+      for (u32 i = 0; i < 4; ++i)
+      {
+        if (replacement_bytes[i] == original_bytes[i])
+          replacement_bytes[i] ^= 0x01;
+      }
+
+      u32 final_value = 0;
+      std::memcpy(&final_value, replacement_bytes, sizeof(final_value));
+
+      if (!memory.write32(address, final_value))
+        continue;
+
+      u32 verified = 0;
+
+      if (!memory.read32(address, verified))
+        continue;
+
+      u8 verified_bytes[4];
+      std::memcpy(verified_bytes, &verified, sizeof(verified_bytes));
+
+      bool all_bytes_changed = true;
+
+      for (u32 i = 0; i < 4; ++i)
+      {
+        if (verified_bytes[i] == original_bytes[i])
+        {
+          all_bytes_changed = false;
+          break;
+        }
+      }
+
+      if (all_bytes_changed)
+        return true;
+    }
+
+    return false;
+  }
+
   const std::vector<u32>& GetList(VectorList type) const
   {
     switch (type)
     {
     case VectorList::Giga:
       return m_giga;
+
     case VectorList::NOP:
       return m_nop;
+
     case VectorList::FloatMath:
       return m_float_math;
+
     case VectorList::FloatDivide:
       return m_float_divide;
+
     case VectorList::One:
       return m_one;
+
     case VectorList::Two:
       return m_two;
+
     case VectorList::Extended:
       return m_extended;
     }
@@ -211,6 +299,7 @@ private:
   bool PickValue(VectorList type, u32& result)
   {
     const auto& list = GetList(type);
+
     if (list.empty())
       return false;
 
@@ -229,6 +318,9 @@ private:
 
     for (u32 i = 0; i < m_settings.intensity; ++i)
     {
+      if (m_stopped || IsEngineEmergencyStopped())
+        break;
+
       const u32 address = RandomAddress(memory);
       u32 current = 0;
 
@@ -241,10 +333,11 @@ private:
         continue;
 
       u32 replacement = 0;
+
       if (!PickValue(m_settings.value, replacement))
         continue;
 
-      if (memory.write32(address, replacement))
+      if (WriteDifferent(memory, address, replacement))
         ++changed;
     }
 
@@ -257,16 +350,17 @@ private:
 
     for (u32 i = 0; i < m_settings.intensity; ++i)
     {
-      const u32 address = RandomAddress(memory);
-      u32 old_value = 0;
+      if (m_stopped || IsEngineEmergencyStopped())
+        break;
 
-      if (!memory.Valid(address) ||
-          !memory.read32(address, old_value))
+      const u32 address = RandomAddress(memory);
+
+      if (!memory.Valid(address))
         continue;
 
       const u32 replacement = static_cast<u32>(Random());
 
-      if (memory.write32(address, replacement))
+      if (WriteDifferent(memory, address, replacement))
         ++changed;
     }
 
@@ -278,6 +372,9 @@ private:
     while (m_units.size() < m_settings.max_units &&
            m_units.size() < m_settings.intensity)
     {
+      if (m_stopped || IsEngineEmergencyStopped())
+        return 0;
+
       Unit unit;
       unit.target = RandomAddress(memory);
       unit.value = static_cast<u32>(Random());
@@ -290,8 +387,10 @@ private:
 
     for (const Unit& unit : m_units)
     {
-      if (memory.Valid(unit.target) &&
-          memory.write32(unit.target, unit.value))
+      if (m_stopped || IsEngineEmergencyStopped())
+        break;
+
+      if (WriteDifferent(memory, unit.target, unit.value))
         ++changed;
     }
 
@@ -303,6 +402,9 @@ private:
     while (m_units.size() < m_settings.max_units &&
            m_units.size() < m_settings.intensity)
     {
+      if (m_stopped || IsEngineEmergencyStopped())
+        return 0;
+
       Unit unit;
       unit.source = RandomAddress(memory);
       unit.target = RandomAddress(memory);
@@ -316,6 +418,9 @@ private:
 
     for (const Unit& unit : m_units)
     {
+      if (m_stopped || IsEngineEmergencyStopped())
+        break;
+
       u32 source_value = 0;
 
       if (!memory.Valid(unit.source) ||
@@ -325,7 +430,7 @@ private:
       if (!memory.read32(unit.source, source_value))
         continue;
 
-      if (memory.write32(unit.target, source_value))
+      if (WriteDifferent(memory, unit.target, source_value))
         ++changed;
     }
 
@@ -334,6 +439,8 @@ private:
 
   Settings m_settings;
   u64 m_seed;
+
+  // Per-corruptor emergency stop, also OFF by default.
   bool m_stopped = false;
 
   std::vector<Unit> m_units;
