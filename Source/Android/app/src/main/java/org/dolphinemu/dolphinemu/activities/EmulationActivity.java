@@ -345,7 +345,7 @@ public final class EmulationActivity extends AppCompatActivity
     FrameLayout.LayoutParams hexParams = new FrameLayout.LayoutParams(
             overlayWidth,
             FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP | Gravity.END);
+            Gravity.TOP | Gravity.START);
 
     hexParams.setMargins(0, (int) (8 * density), (int) (8 * density), 0);
 
