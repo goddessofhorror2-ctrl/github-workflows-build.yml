@@ -342,6 +342,8 @@ public final class NativeLibrary
 
   public static native void angardSetEmergencyStop(boolean stopped);
 
+  public static native void angardSetVanguardKillswitchEnabled(boolean enabled);
+
   public static native void angardSetEngine(
           int engine, int limiter, int value, int intensity);
 
