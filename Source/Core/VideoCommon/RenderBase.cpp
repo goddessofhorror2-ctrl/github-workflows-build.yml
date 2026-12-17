@@ -742,11 +742,6 @@ void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
   }
 }
 
-    src.bottom -= source_clip;
-    dst.bottom = m_backbuffer_height;
-  }
-}
-
 
 bool Renderer::IsHeadless() const
 {
