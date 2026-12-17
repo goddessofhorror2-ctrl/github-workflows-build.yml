@@ -1,3 +1,4 @@
+
 package org.dolphinemu.dolphinemu.ui;
 
 import android.app.AlertDialog;
@@ -17,7 +18,7 @@ public final class HexEditorOverlay extends LinearLayout
 {
   private static final int RAM = 0;
   private static final int EXRAM = 1;
-  private static final int BYTES_PER_ROW = 16;
+  private static final int BYTES_PER_ROW = 4;
   private static final int ROWS_VISIBLE = 8;
   private static final long REFRESH_DELAY = 250;
 
@@ -48,31 +49,36 @@ public final class HexEditorOverlay extends LinearLayout
 
     setOrientation(VERTICAL);
     setGravity(Gravity.TOP);
-    setPadding(8, 8, 8, 8);
-    setBackgroundColor(Color.argb(225, 12, 14, 18));
-    setElevation(12);
+    setPadding(dp(4), dp(4), dp(4), dp(4));
+    setBackgroundColor(Color.argb(235, 12, 14, 18));
+    setElevation(dp(12));
 
-    TextView title = makeText("ANGARD LIVE HEX EDITOR", 14, Color.WHITE);
+    TextView title = makeText("ANGARD HEX", 9, Color.WHITE);
     title.setTypeface(Typeface.DEFAULT_BOLD);
     addView(title);
 
-    mStatus = makeText("Connecting to emulator memory...", 10, Color.LTGRAY);
+    mStatus = makeText("WAITING", 7, Color.LTGRAY);
     addView(mStatus);
 
-    mResult = makeText("EDIT: Ready", 10, Color.YELLOW);
+    mResult = makeText("READY", 7, Color.YELLOW);
     addView(mResult);
 
     addMemorySection("RAM", RAM);
 
-    mRamDisplay = makeText("", 10, Color.rgb(100, 220, 255));
-    addMemoryDisplay(mRamDisplay, RAM);
+    mRamDisplay = makeText("", 7, Color.rgb(100, 220, 255));
+    addMemoryDisplay(mRamDisplay);
 
     addMemorySection("EXRAM", EXRAM);
 
-    mExramDisplay = makeText("", 10, Color.rgb(255, 190, 100));
-    addMemoryDisplay(mExramDisplay, EXRAM);
+    mExramDisplay = makeText("", 7, Color.rgb(255, 190, 100));
+    addMemoryDisplay(mExramDisplay);
 
     mHandler.post(mRefreshRunnable);
+  }
+
+  private int dp(int value)
+  {
+    return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
   }
 
   private TextView makeText(String value, int size, int color)
@@ -82,6 +88,7 @@ public final class HexEditorOverlay extends LinearLayout
     text.setTextSize(size);
     text.setTextColor(color);
     text.setTypeface(Typeface.MONOSPACE);
+    text.setIncludeFontPadding(false);
     return text;
   }
 
@@ -91,59 +98,58 @@ public final class HexEditorOverlay extends LinearLayout
     header.setOrientation(HORIZONTAL);
     header.setGravity(Gravity.CENTER_VERTICAL);
 
-    TextView label = makeText(name, 12, Color.WHITE);
+    TextView label = makeText(name, 8, Color.WHITE);
     label.setTypeface(Typeface.DEFAULT_BOLD);
 
     header.addView(label, new LayoutParams(
             0, LayoutParams.WRAP_CONTENT, 1));
 
-    TextView edit = makeText("EDIT", 11, Color.GREEN);
-    edit.setPadding(8, 5, 8, 5);
-    edit.setOnClickListener(v -> showEditDialog(region));
-    header.addView(edit);
-
-    TextView previous = makeText("◀", 14, Color.WHITE);
-    previous.setPadding(8, 4, 8, 4);
-    previous.setOnClickListener(v ->
+    addButton(header, "E", () -> showEditDialog(region));
+    addButton(header, "<", () ->
             changeOffset(region, -ROWS_VISIBLE * BYTES_PER_ROW));
-    header.addView(previous);
-
-    TextView next = makeText("▶", 14, Color.WHITE);
-    next.setPadding(8, 4, 8, 4);
-    next.setOnClickListener(v ->
+    addButton(header, ">", () ->
             changeOffset(region, ROWS_VISIBLE * BYTES_PER_ROW));
-    header.addView(next);
-
-    TextView address = makeText("GO", 11, Color.YELLOW);
-    address.setPadding(8, 4, 8, 4);
-    address.setOnClickListener(v -> showAddressDialog(region));
-    header.addView(address);
+    addButton(header, "G", () -> showAddressDialog(region));
 
     addView(header);
   }
 
-  private void addMemoryDisplay(TextView display, int region)
+  private void addButton(LinearLayout parent, String text, Runnable action)
+  {
+    TextView button = makeText(text, 8, Color.GREEN);
+    button.setPadding(dp(3), dp(3), dp(3), dp(3));
+    button.setOnClickListener(v -> action.run());
+    parent.addView(button);
+  }
+
+  private void addMemoryDisplay(TextView display)
   {
     ScrollView scroll = new ScrollView(getContext());
     scroll.setFillViewport(false);
     scroll.setVerticalScrollBarEnabled(true);
 
     display.setTextIsSelectable(false);
-    display.setPadding(0, 4, 0, 8);
-    display.setOnClickListener(v -> showEditDialog(region));
+    display.setPadding(0, dp(2), 0, dp(3));
+    display.setOnClickListener(v -> showEditDialog(
+            display == mRamDisplay ? RAM : EXRAM));
 
     scroll.addView(display);
 
     LayoutParams params = new LayoutParams(
-            LayoutParams.MATCH_PARENT, 110);
+            LayoutParams.MATCH_PARENT, dp(78));
+
     addView(scroll, params);
   }
 
   private void changeOffset(int region, int amount)
   {
     long size = NativeLibrary.GetMemoryRegionSize(region);
+
     if (size <= 0)
+    {
+      mResult.setText("NO MEMORY");
       return;
+    }
 
     if (region == RAM)
       mRamOffset = clampOffset(mRamOffset + amount, size);
@@ -179,7 +185,7 @@ public final class HexEditorOverlay extends LinearLayout
     EditText input = new EditText(getContext());
     input.setSingleLine(true);
     input.setInputType(InputType.TYPE_CLASS_TEXT);
-    input.setHint("Hex address, e.g. 00001000");
+    input.setHint("Hex address");
 
     new AlertDialog.Builder(getContext())
             .setTitle("Go to address")
@@ -189,29 +195,27 @@ public final class HexEditorOverlay extends LinearLayout
             {
               try
               {
-                long parsedAddress = parseHex(
-                        input.getText().toString());
-
+                long address = parseHex(input.getText().toString());
                 long size = NativeLibrary.GetMemoryRegionSize(region);
 
-                if (parsedAddress < 0 || parsedAddress >= size ||
-                        parsedAddress > Integer.MAX_VALUE)
+                if (address < 0 || address >= size ||
+                        address > Integer.MAX_VALUE)
                 {
-                  mResult.setText("GO FAILED: Address out of range");
+                  mResult.setText("BAD ADDRESS");
                   return;
                 }
 
                 if (region == RAM)
-                  mRamOffset = (int) parsedAddress;
+                  mRamOffset = (int) address;
                 else
-                  mExramOffset = (int) parsedAddress;
+                  mExramOffset = (int) address;
 
-                mResult.setText("GO: Address selected");
+                mResult.setText("ADDRESS OK");
                 refreshMemory();
               }
               catch (Exception e)
               {
-                mResult.setText("GO FAILED: Invalid hex address");
+                mResult.setText("INVALID ADDRESS");
               }
             })
             .show();
@@ -222,11 +226,11 @@ public final class HexEditorOverlay extends LinearLayout
     EditText input = new EditText(getContext());
     input.setSingleLine(true);
     input.setInputType(InputType.TYPE_CLASS_TEXT);
-    input.setHint("Address and byte: 00001000 FF");
+    input.setHint("Address Byte: 1000 FF");
 
     new AlertDialog.Builder(getContext())
-            .setTitle(region == RAM ? "Edit RAM byte" : "Edit EXRAM byte")
-            .setMessage("Enter a hexadecimal address followed by a byte value.")
+            .setTitle(region == RAM ? "Edit RAM" : "Edit EXRAM")
+            .setMessage("Enter a hexadecimal address and byte.")
             .setView(input)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Write", (dialog, which) ->
@@ -239,64 +243,48 @@ public final class HexEditorOverlay extends LinearLayout
                 if (parts.length != 2)
                   throw new IllegalArgumentException();
 
-                long parsedAddress = parseHex(parts[0]);
-                long parsedValue = parseHex(parts[1]);
-
+                long address = parseHex(parts[0]);
+                long value = parseHex(parts[1]);
                 long size = NativeLibrary.GetMemoryRegionSize(region);
 
-                if (parsedAddress < 0 ||
-                        parsedAddress >= size ||
-                        parsedAddress > Integer.MAX_VALUE ||
-                        parsedValue < 0 ||
-                        parsedValue > 255)
+                if (address < 0 || address >= size ||
+                        address > Integer.MAX_VALUE ||
+                        value < 0 || value > 255)
                 {
-                  mResult.setText("WRITE FAILED: Invalid address/value");
+                  mResult.setText("INVALID WRITE");
                   return;
                 }
 
-                int address = (int) parsedAddress;
-                int value = (int) parsedValue;
-
-                mResult.setText("WRITE: Sending to native memory...");
-
                 boolean success = NativeLibrary.WriteMemoryRegionByte(
-                        region, address, value);
+                        region, (int) address, (int) value);
 
                 if (!success)
                 {
-                  mResult.setText("WRITE FAILED: Native write returned false");
+                  mResult.setText("WRITE FAILED");
                   return;
                 }
 
-                byte[] readback = NativeLibrary.ReadMemoryRegion(
-                        region, address, 1);
+                byte[] check = NativeLibrary.ReadMemoryRegion(
+                        region, (int) address, 1);
 
-                if (readback == null || readback.length != 1)
+                if (check == null || check.length != 1)
                 {
-                  mResult.setText("WRITE UNCERTAIN: Readback failed");
+                  mResult.setText("READBACK FAILED");
                   return;
                 }
 
-                int actualValue = readback[0] & 0xFF;
+                int actual = check[0] & 0xFF;
 
-                if (actualValue == value)
-                {
-                  mResult.setText(String.format(
-                          "VERIFIED: %08X = %02X",
-                          address, actualValue));
-                }
+                if (actual == (int) value)
+                  mResult.setText("WRITE VERIFIED");
                 else
-                {
-                  mResult.setText(String.format(
-                          "MISMATCH: Wrote %02X, read %02X",
-                          value, actualValue));
-                }
+                  mResult.setText("MISMATCH");
 
                 refreshMemory();
               }
               catch (Exception e)
               {
-                mResult.setText("WRITE FAILED: Invalid input or error");
+                mResult.setText("INVALID INPUT");
               }
             })
             .show();
@@ -306,7 +294,7 @@ public final class HexEditorOverlay extends LinearLayout
   {
     if (!NativeLibrary.IsRunningAndStarted())
     {
-      mStatus.setText("Waiting for game...");
+      mStatus.setText("WAITING");
       mRamDisplay.setText("");
       mExramDisplay.setText("");
       return;
@@ -317,24 +305,33 @@ public final class HexEditorOverlay extends LinearLayout
       long ramSize = NativeLibrary.GetMemoryRegionSize(RAM);
       long exramSize = NativeLibrary.GetMemoryRegionSize(EXRAM);
 
-      if (ramSize <= 0 || exramSize <= 0)
+      // RAM is required. EXRAM is optional.
+      if (ramSize <= 0)
       {
-        mStatus.setText("Memory unavailable");
+        mStatus.setText("RAM UNAVAILABLE");
+        mRamDisplay.setText("");
+        mExramDisplay.setText("");
         return;
       }
 
       mRamOffset = clampOffset(mRamOffset, ramSize);
-      mExramOffset = clampOffset(mExramOffset, exramSize);
-
       mRamDisplay.setText(formatMemory(RAM, mRamOffset));
-      mExramDisplay.setText(formatMemory(EXRAM, mExramOffset));
 
-      mStatus.setText("LIVE | RAM: " + ramSize +
-              " bytes | EXRAM: " + exramSize + " bytes");
+      if (exramSize > 0)
+      {
+        mExramOffset = clampOffset(mExramOffset, exramSize);
+        mExramDisplay.setText(formatMemory(EXRAM, mExramOffset));
+        mStatus.setText("LIVE RAM+EX");
+      }
+      else
+      {
+        mExramDisplay.setText("NOT PRESENT");
+        mStatus.setText("LIVE RAM ONLY");
+      }
     }
     catch (Exception e)
     {
-      mStatus.setText("Memory read error");
+      mStatus.setText("MEMORY ERROR");
     }
   }
 
@@ -344,20 +341,18 @@ public final class HexEditorOverlay extends LinearLayout
             region, offset, BYTES_PER_ROW * ROWS_VISIBLE);
 
     if (data == null)
-      return "Memory read unavailable";
+      return "READ FAILED";
 
     StringBuilder output = new StringBuilder();
 
     for (int row = 0; row < data.length; row += BYTES_PER_ROW)
     {
-      output.append(String.format("%08X  ", offset + row));
+      output.append(String.format("%08X ", offset + row));
 
       int end = Math.min(row + BYTES_PER_ROW, data.length);
 
       for (int i = row; i < end; i++)
-      {
         output.append(String.format("%02X ", data[i] & 0xFF));
-      }
 
       output.append('\n');
     }
