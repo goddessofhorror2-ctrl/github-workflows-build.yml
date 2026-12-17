@@ -15,6 +15,7 @@
 
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
+#include "Core/ANGARD.h"
 #include "Core/CoreTiming.h"
 #include "Core/HLE/HLE.h"
 #include "Core/HW/GPFifo.h"
@@ -26,6 +27,58 @@
 #include "Core/PowerPC/Profiler.h"
 
 using namespace Arm64Gen;
+
+// Track guest code bytes belonging to an ARM64 JIT block when it executes.
+static void TrackANGARDJitBlock(const JitBlock* block)
+{
+  if (!block)
+    return;
+
+  const u32 ram_size = Memory::GetRamSizeReal();
+
+  u32 range_start = 0;
+  u32 range_end = 0;
+  bool have_range = false;
+
+  auto flush_range = [&]()
+  {
+    if (have_range)
+      ANGARD_SCRATCH::g_active_bytes.Track(
+          range_start, range_end - range_start);
+  };
+
+  for (u32 address : block->physical_addresses)
+  {
+    // Only track actual MEM1 RAM addresses.
+    if (address >= ram_size)
+    {
+      flush_range();
+      have_range = false;
+      continue;
+    }
+
+    if (!have_range)
+    {
+      range_start = address;
+      range_end = address + 4;
+      have_range = true;
+    }
+    else if (address == range_end)
+    {
+      range_end = address + 4;
+    }
+    else
+    {
+      flush_range();
+      range_start = address;
+      range_end = address + 4;
+      have_range = true;
+    }
+  }
+
+  flush_range();
+}
+
 
 constexpr size_t CODE_SIZE = 1024 * 1024 * 32;
 // We use a bigger farcode size for JitArm64 than Jit64, because JitArm64 always emits farcode
@@ -772,6 +825,11 @@ bool JitArm64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
 
   // Normal entry doesn't need to check for downcount.
   b->normalEntry = GetWritableCodePtr();
+
+    // Track this block when the emulated CPU actually enters it.
+  MOVP2R(ARM64Reg::X0, b);
+  MOVP2R(ARM64Reg::X1, &TrackANGARDJitBlock);
+  BLR(ARM64Reg::X1);
 
   // Conditionally add profiling code.
   if (jo.profile_blocks)
