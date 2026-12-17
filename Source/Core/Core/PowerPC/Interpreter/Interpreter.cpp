@@ -1,3 +1,4 @@
+;
 // Copyright 2008 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -13,11 +14,13 @@
 #include "Common/GekkoDisassembler.h"
 #include "Common/Logging/Log.h"
 #include "Common/StringUtil.h"
+#include "Core/ANGARD.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/CoreTiming.h"
 #include "Core/Debugger/Debugger_SymbolMap.h"
 #include "Core/HLE/HLE.h"
 #include "Core/HW/CPU.h"
+#include "Core/HW/Memmap.h"
 #include "Core/Host.h"
 #include "Core/PowerPC/GDBStub.h"
 #include "Core/PowerPC/Interpreter/ExceptionUtils.h"
@@ -42,9 +45,6 @@ std::array<Interpreter::Instruction, 1024> Interpreter::m_op_table63;
 
 namespace
 {
-// Determines whether or not the given instruction is one where its execution
-// validity is determined by whether or not HID2's LSQE bit is set.
-// In other words, if the instruction is psq_l, psq_lu, psq_st, or psq_stu
 bool IsPairedSingleQuantizedNonIndexedInstruction(UGeckoInstruction inst)
 {
   const u32 opcode = inst.OPCD;
@@ -56,11 +56,6 @@ bool IsPairedSingleInstruction(UGeckoInstruction inst)
   return inst.OPCD == 4 || IsPairedSingleQuantizedNonIndexedInstruction(inst);
 }
 
-// Checks if a given instruction would be illegal to execute if it's a paired single instruction.
-//
-// Paired single instructions are illegal to execute if HID2.PSE is not set.
-// It's also illegal to execute psq_l, psq_lu, psq_st, and psq_stu if HID2.PSE is enabled,
-// but HID2.LSQE is not set.
 bool IsInvalidPairedSingleExecution(UGeckoInstruction inst)
 {
   if (!HID2.PSE && IsPairedSingleInstruction(inst))
@@ -148,6 +143,13 @@ int Interpreter::SingleStepInner()
     return PPCTables::GetOpInfo(m_prev_inst)->numCycles;
   }
 
+  // Track the instruction bytes only after HLE function replacement has been ruled out.
+  if (const auto physical_pc = PowerPC::GetTranslatedAddress(PC))
+  {
+    if (*physical_pc < Memory::GetRamSizeReal())
+      ANGARD_SCRATCH::g_active_bytes.Track(*physical_pc, sizeof(UGeckoInstruction));
+  }
+
   NPC = PC + sizeof(UGeckoInstruction);
   m_prev_inst.hex = PowerPC::Read_Opcode(PC);
 
@@ -179,7 +181,6 @@ int Interpreter::SingleStepInner()
     }
     else
     {
-      // check if we have to generate a FPU unavailable exception or a program exception.
       if (PPCTables::UsesFPU(m_prev_inst))
       {
         PowerPC::ppcState.Exceptions |= EXCEPTION_FPU_UNAVAILABLE;
@@ -240,12 +241,8 @@ void Interpreter::Run()
 {
   while (CPU::GetState() == CPU::State::Running)
   {
-    // CoreTiming Advance() ends the previous slice and declares the start of the next
-    // one so it must always be called at the start. At boot, we are in slice -1 and must
-    // advance into slice 0 to get a correct slice length before executing any cycles.
     CoreTiming::Advance();
 
-    // we have to check exceptions at branches apparently (or maybe just rfi?)
     if (Config::Get(Config::MAIN_ENABLE_DEBUGGING))
     {
 #ifdef SHOW_HISTORY
@@ -254,8 +251,6 @@ void Interpreter::Run()
         s_pc_block_vec.erase(s_pc_block_vec.begin());
 #endif
 
-      // Debugging friendly version of inner loop. Tries to do the timing as similarly to the
-      // JIT as possible. Does not take into account that some instructions take multiple cycles.
       while (PowerPC::ppcState.downcount > 0)
       {
         m_end_block = false;
@@ -268,7 +263,6 @@ void Interpreter::Run()
             s_pc_vec.erase(s_pc_vec.begin());
 #endif
 
-          // 2: check for breakpoint
           if (PowerPC::breakpoints.IsAddressBreakPoint(PC))
           {
 #ifdef SHOW_HISTORY
@@ -280,10 +274,9 @@ void Interpreter::Run()
             NOTICE_LOG_FMT(POWERPC, "Steps:");
             for (size_t j = 0; j < s_pc_vec.size(); j++)
             {
-              // Write space
               if (j > 0)
               {
-                if (s_pc_vec[j] != s_pc_vec[(j - 1) + 4]
+                if (s_pc_vec[j] != s_pc_vec[(j - 1) + 4])
                   NOTICE_LOG_FMT(POWERPC, "");
               }
 
@@ -307,7 +300,6 @@ void Interpreter::Run()
     }
     else
     {
-      // "fast" version of inner loop. well, it's not so fast.
       while (PowerPC::ppcState.downcount > 0)
       {
         m_end_block = false;
