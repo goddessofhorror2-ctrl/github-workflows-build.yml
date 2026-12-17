@@ -47,8 +47,12 @@ using u32 = uint32_t;
 using u64 = uint64_t;
 
 // Global emergency stop.
-// OFF by default. Set to true to stop all engine steps.
 inline std::atomic<bool> g_emergency_stop{false};
+
+// Reserve the Wii low-memory system area.
+// This protects system structures, but does not guarantee
+// that all game-specific crash-prone addresses are excluded.
+inline constexpr u32 SAFE_MEMORY_START = 0x3100;
 
 inline void SetEngineEmergencyStop(bool stopped)
 {
@@ -68,7 +72,9 @@ struct Memory
 
   bool Valid(u32 address) const
   {
-    return size >= 4 && address <= size - 4;
+    return size >= SAFE_MEMORY_START + 4 &&
+           address >= SAFE_MEMORY_START &&
+           address <= size - 4;
   }
 };
 
@@ -195,17 +201,20 @@ private:
     return m_seed * 0x2545F4914F6CDD1DULL;
   }
 
+  // Select only addresses outside the reserved low-memory area.
   u32 RandomAddress(const Memory& memory)
   {
-    if (memory.size <= 4)
+    if (memory.size <= SAFE_MEMORY_START + 4)
       return 0;
 
-    return static_cast<u32>(Random() % (memory.size - 3));
+    const u32 usable = memory.size - SAFE_MEMORY_START - 3;
+
+    return SAFE_MEMORY_START +
+           static_cast<u32>(Random() % usable);
   }
 
   // Shared byte-level corruption and verification helper.
-  // Every byte must differ from its value before the operation.
-  // Retries are bounded to avoid freezing the emulation thread.
+  // Protected addresses are rejected before any memory access.
   bool WriteDifferent(Memory& memory, u32 address, u32 replacement)
   {
     if (!memory.Valid(address))
@@ -440,7 +449,6 @@ private:
   Settings m_settings;
   u64 m_seed;
 
-  // Per-corruptor emergency stop, also OFF by default.
   bool m_stopped = false;
 
   std::vector<Unit> m_units;
@@ -454,15 +462,10 @@ private:
   std::vector<u32> m_extended;
 };
 
-// Public engine controller declarations
 void SetEngineSettings(const Settings& settings);
-
 void SetEngineList(VectorList type, std::vector<u32> values);
-
 void SetEngineStopped(bool stopped);
-
 void ResetEngineUnits();
-
 u32 RunEngineStep(Memory& memory);
 
 } // namespace ANGARD_SCRATCH
