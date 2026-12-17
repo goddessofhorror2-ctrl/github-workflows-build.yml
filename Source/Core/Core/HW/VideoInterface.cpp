@@ -437,7 +437,6 @@ u32 GetXFBAddressTop()
 
 u32 GetXFBAddressBottom()
 {
-  // POFF for XFB bottom is connected to POFF for XFB top
   if (m_XFBInfoTop.POFF)
     return m_XFBInfoBottom.FBB << 5;
   else
@@ -469,225 +468,40 @@ static u32 GetTicksPerOddField()
 // Get the aspect ratio of VI's active area.
 float GetAspectRatio()
 {
-  // The picture of a PAL/NTSC TV signal is defined to have a 4:3 aspect ratio,
-  // but it's only 4:3 if the picture fill the entire active area.
-  // All games configure VideoInterface to add padding in both the horizontal and vertical
-  // directions and most games also do a slight horizontal scale.
-  // This means that XFB never fills the entire active area and is therefor almost never 4:3
-
-  // To work out the correct aspect ratio of the XFB, we need to know how VideoInterface's
-  // currently configured active area compares to the active area of a stock PAL or NTSC
-  // signal (which would be 4:3)
-
-  // This function only deals with standard aspect ratios. For widescreen aspect ratios,
-  // multiply the result by 1.33333..
-
-  // 1. Get our active area in BT.601 samples (more or less pixels)
   int active_lines = m_VerticalTimingRegister.ACV;
   int active_width_samples = (m_HTiming0.HLW + m_HTiming1.HBS640 - m_HTiming1.HBE640);
 
-  // 2. TVs are analog and don't have pixels. So we convert to seconds.
   float tick_length = (1.0f / SystemTimers::GetTicksPerSecond());
   float vertical_period = tick_length * GetTicksPerField();
   float horizontal_period = tick_length * GetTicksPerHalfLine() * 2;
   float vertical_active_area = active_lines * horizontal_period;
   float horizontal_active_area = tick_length * GetTicksPerSample() * active_width_samples;
 
-  // We are approximating the horizontal/vertical flyback transformers that control the
-  // position of the electron beam on the screen. Our flyback transformers create a
-  // perfect Sawtooth wave, with a smooth rise and a fall that takes zero time.
-  // For more accurate emulation of video signals out of the 525 or 625 line standards,
-  // it might be necessary to emulate a less precise flyback transformer with more flaws.
-  // But those modes aren't officially supported by TVs anyway and could behave differently
-  // on different TVs.
-
-  // 3. Calculate the ratio of active time to total time for VI's active area
   float vertical_active_ratio = vertical_active_area / vertical_period;
   float horizontal_active_ratio = horizontal_active_area / horizontal_period;
 
-  // 4. And then scale the ratios to typical PAL/NTSC signals.
-  //    NOTE: With the exception of selecting between PAL-M and NTSC color encoding on Brazilian
-  //          GameCubes, the FMT field doesn't actually do anything on real hardware. But
-  //          Nintendo's SDK always sets it appropriately to match the number of lines.
-  if (m_DisplayControlRegister.FMT == 1)  // 625 line TV (PAL)
+  if (m_DisplayControlRegister.FMT == 1)
   {
-    // PAL defines the horizontal active area as 52us of the 64us line.
-    // BT.470-6 defines the blanking period as 12.0us +0.0 -0.3 [table on page 5]
     horizontal_active_ratio *= 64.0f / 52.0f;
-    // PAL defines the vertical active area as 576 of 625 lines.
     vertical_active_ratio *= 625.0f / 576.0f;
-    // TODO: Should PAL60 games go through the 625 or 525 line codepath?
-    //       The resulting aspect ratio is close, but not identical.
   }
-  else  // 525 line TV (NTSC or PAL-M)
+  else
   {
-    // The NTSC standard doesn't define it's active area very well.
-    // The line is 63.55555..us long, which is derived from 1.001 / (30 * 525)
-    // but the blanking area is defined with a large amount of slack in the SMPTE 170M-2004
-    // standard, 10.7us +0.3 -0.2 [derived from table on page 9]
-    // The BT.470-6 standard provides a different number of 10.9us +/- 0.2 [table on page 5]
-    // This results in an active area between 52.5555us and 53.05555us
-    // Lots of different numbers float around the Internet including:
-    //   * 52.655555.. us --
-    //   http://web.archive.org/web/20140218044518/http://lipas.uwasa.fi/~f76998/video/conversion/
-    //   * 52.66 us -- http://www.ni.com/white-paper/4750/en/
-    //   * 52.6 us -- http://web.mit.edu/6.111/www/f2008/handouts/L12.pdf
-    //
-    // None of these website provide primary sources for their numbers, back in the days of
-    // analog, TV signal timings were not that precise to start with and it never got standardized
-    // during the move to digital.
-    // We are just going to use 52.655555.. as most other numbers on the Internet appear to be a
-    // simplification of it. 53.655555.. is a blanking period of 10.9us, matching the BT.470-6
-    // standard
-    // and within tolerance of the SMPTE 170M-2004 standard.
     horizontal_active_ratio *= 63.555555f / 52.655555f;
-    // Even 486 active lines isn't completely agreed upon.
-    // Depending on how you count the two half lines you could get 485 or 484
     vertical_active_ratio *= 525.0f / 486.0f;
   }
 
-  // 5. Calculate the final ratio and scale to 4:3
   float ratio = horizontal_active_ratio / vertical_active_ratio;
   bool running_fifo_log = FifoPlayer::GetInstance().IsRunningWithFakeVideoInterfaceUpdates();
-  if (std::isnormal(ratio) &&      // Check we have a sane ratio without any infs/nans/zeros
-      !running_fifo_log)           // we don't know the correct ratio for fifos
-    return ratio * (4.0f / 3.0f);  // Scale to 4:3
+  if (std::isnormal(ratio) && !running_fifo_log)
+    return ratio * (4.0f / 3.0f);
   else
-    return (4.0f / 3.0f);  // VI isn't initialized correctly, just return 4:3 instead
+    return (4.0f / 3.0f);
 }
 
 // This function updates:
 // a) the scanlines that are considered the 'active region' of each field
 // b) the equivalent refresh rate for the current timing configuration
-//
-// Each pair of fields is laid out like:
-// [typical values are for NTSC interlaced]
-//
-// <---------- one scanline width ---------->
-// EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-// ... lines omitted, 9 total E scanlines
-// ... is typical
-// EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-// RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-// ... lines omitted, 12 total R scanlines
-// ... is typical
-// RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-// AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-// ... lines omitted, 240 total A scanlines
-// ... is typical
-// AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-// SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
-// SSSSSSSSSSSSSSSSSSSSSeeeeeeeeeeeeeeeeeeeee
-// eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-// ... lines omitted, 9 total e scanlines
-// ... is typical
-// eeeeeeeeeeeeeeeeeeeeerrrrrrrrrrrrrrrrrrrrr
-// rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-// ... lines omitted, 12.5 total r scanlines
-// ... is typical
-// rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-// aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-// ... line omitted, 240 total a scanlines
-// ... is typical
-// aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-// ssssssssssssssssssssssssssssssssssssssssss
-//
-// Uppercase is field 1, lowercase is field 2
-// E,e = pre-equ/vert-sync/post-equ
-//     = (m_VerticalTimingRegister.EQU*3) half-scanlines
-// R,r = preblanking
-//     = (m_VBlankTimingX.PRB) half-scanlines
-// A,a = active lines
-//     = (m_VerticalTimingRegister.ACV*2) half-scanlines
-// S,s = postblanking
-//     = (m_VBlankTimingX.PSB) half-scanlines
-//
-// NB: for double-strike modes, the second field
-//     does not get offset by half a scanline
-//
-// Some example video line layouts, based on values from titles:
-// LXXX = Video line XXX, 0-based; hlYYYY = Video halfline YYYY, 0-based
-// PAL
-// EQU = 5
-// ACV = 287
-// OddPRB = 35
-// OddPSB = 1
-// EvenPRB = 36
-// EvenPSB = 0
-// L000 [ EQU | EQU ] [hl0000:hl0001]
-// L001 [ EQU | EQU ] [hl0002:hl0003]
-// ...
-// L005 [ EQU | EQU ] [hl0010:hl0011]
-// L006 [ EQU | EQU ] [hl0012:hl0013]
-// L007 [ EQU | oPR ] [hl0014:hl0015]
-// L008 [ oPR | oPR ] [hl0016:hl0017]
-// L009 [ oPR | oPR ] [hl0018:hl0019]
-// ...
-// L023 [ oPR | oPR ] [hl0046:hl0047]
-// L024 [ oPR | oPR ] [hl0048:hl0049]
-// L025 [ ACV | ACV ] [hl0050:hl0051]
-// L026 [ ACV | ACV ] [hl0052:hl0053]
-// ...
-// L310 [ ACV | ACV ] [hl0620:hl0621]
-// L311 [ ACV | ACV ] [hl0622:hl0623]
-// L312 [ oPS | EQU ] [hl0624:hl0625]
-// L313 [ EQU | EQU ] [hl0626:hl0627]
-// L314 [ EQU | EQU ] [hl0628:hl0629]
-// ...
-// L318 [ EQU | EQU ] [hl0636:hl0637]
-// L319 [ EQU | EQU ] [hl0638:hl0639]
-// L320 [ ePR | ePR ] [hl0640:hl0641]
-// L321 [ ePR | ePR ] [hl0642:hl0643]
-// ...
-// L336 [ ePR | ePR ] [hl0672:hl0673]
-// L337 [ ePR | ePR ] [hl0674:hl0675]
-// L338 [ ACV | ACV ] [hl0676:hl0677]
-// L339 [ ACV | ACV ] [hl0678:hl0679]
-// ...
-// L623 [ ACV | ACV ] [hl1246:hl1247]
-// L624 [ ACV | ACV ] [hl1248:hl1249]
-// (no ePS)
-//
-// NTSC
-// EQU=6
-// ACV=240
-// OddPRB=24
-// OddPSB=3
-// EvenPRB=25
-// EvenPSB=2
-// L000 [ EQU | EQU ] [hl0000:hl0001]
-// L001 [ EQU | EQU ] [hl0002:hl0003]
-// ...
-// L007 [ EQU | EQU ] [hl0014:hl0015]
-// L008 [ EQU | EQU ] [hl0016:hl0017]
-// L009 [ oPR | oPR ] [hl0018:hl0019]
-// L010 [ oPR | oPR ] [hl0020:hl0021]
-// ...
-// L019 [ oPR | oPR ] [hl0038:hl0039]
-// L020 [ oPR | oPR ] [hl0040:hl0041]
-// L021 [ ACV | ACV ] [hl0042:hl0043]
-// L022 [ ACV | ACV ] [hl0044:hl0045]
-// ...
-// L259 [ ACV | ACV ] [hl0518:hl0519]
-// L260 [ ACV | ACV ] [hl0520:hl0521]
-// L261 [ oPS | oPS ] [hl0522:hl0523]
-// L262 [ oPS | EQU ] [hl0524:hl0525]
-// L263 [ EQU | EQU ] [hl0526:hl0527]
-// ...
-// L270 [ EQU | EQU ] [hl0540:hl0541]
-// L271 [ EQU | ePR ] [hl0542:hl0543]
-// L272 [ ePR | ePR ] [hl0544:hl0545]
-// L273 [ ePR | ePR ] [hl0546:hl0547]
-// ...
-// L282 [ ePR | ePR ] [hl0564:hl0565]
-// L283 [ ePR | ePR ] [hl0566:hl0567]
-// L284 [ ACV | ACV ] [hl0568:hl0569]
-// L285 [ ACV | ACV ] [hl0570:hl0571]
-// ...
-// L522 [ ACV | ACV ] [hl1044:hl1045]
-// L523 [ ACV | ACV ] [hl1046:hl1047]
-// L524 [ ePS | ePS ] [hl1048:hl1049]
-
 void UpdateParameters()
 {
   u32 equ_hl = 3 * m_VerticalTimingRegister.EQU;
@@ -760,12 +574,9 @@ static void LogField(FieldType field, u32 xfb_address)
 
 static void OutputField(FieldType field, u64 ticks)
 {
-  // Could we fit a second line of data in the stride?
-  // (Datel's Wii FreeLoaders are the only titles known to set WPL to 0)
   bool potentially_interlaced_xfb =
       m_PictureConfiguration.WPL != 0 &&
       ((m_PictureConfiguration.STD / m_PictureConfiguration.WPL) == 2);
-  // Are there an odd number of half-lines per field (definition of interlaced video)
   bool interlaced_video_mode = (GetHalfLinesPerEvenField() & 1) == 1;
 
   u32 fbStride = m_PictureConfiguration.STD * 16;
@@ -775,34 +586,17 @@ static void OutputField(FieldType field, u64 ticks)
   u32 xfbAddr;
 
   if (field == FieldType::Even)
-  {
     xfbAddr = GetXFBAddressBottom();
-  }
   else
-  {
     xfbAddr = GetXFBAddressTop();
-  }
 
-  // Multiply the stride by 2 to get the byte offset for each subsequent line.
   fbStride *= 2;
 
   if (potentially_interlaced_xfb && interlaced_video_mode && g_ActiveConfig.bForceProgressive)
   {
-    // Strictly speaking, in interlaced mode, we're only supposed to read
-    // half of the lines of the XFB, and use that to display a field; the
-    // other lines are unspecified junk.  However, in practice, we can
-    // almost always double the vertical resolution of the output by
-    // forcing progressive output: there's usually useful data in the
-    // other field.  One notable exception: the title screen teaser
-    // videos in Metroid Prime don't render correctly using this hack.
     fbStride /= 2;
     fbHeight *= 2;
 
-    // PRB for the different fields should only ever differ by 1 in
-    // interlaced mode, and which is less determines which field
-    // has the first line. For the field with the second line, we
-    // offset the xfb by (-stride_of_one_line) to get the start
-    // address of the full xfb.
     if (field == FieldType::Odd && m_VBlankTimingOdd.PRB == m_VBlankTimingEven.PRB + 1 && xfbAddr)
       xfbAddr -= fbStride;
 
@@ -812,27 +606,18 @@ static void OutputField(FieldType field, u64 ticks)
 
   LogField(field, xfbAddr);
 
-  // Outputting the entire frame using a single set of VI register values isn't accurate, as games
-  // can change the register values during scanout. To correctly emulate the scanout process, we
-  // would need to collate all changes to the VI registers during scanout.
   if (xfbAddr)
     g_video_backend->Video_OutputXFB(xfbAddr, fbWidth, fbStride, fbHeight, ticks);
 }
 
 static void BeginField(FieldType field, u64 ticks)
 {
-  // Outputting the frame at the beginning of scanout reduces latency. This assumes the game isn't
-  // going to change the VI registers while a frame is scanning out.
   if (Config::Get(Config::GFX_HACK_EARLY_XFB_OUTPUT))
     OutputField(field, ticks);
 }
 
 static void EndField(FieldType field, u64 ticks)
 {
-  // If the game does change VI registers while a frame is scanning out, we can defer output
-  // until the end so the last register values are used. This still isn't accurate, but it does
-  // produce more acceptable results in some problematic cases.
-  // Currently, this is only known to be necessary to eliminate flickering in WWE Crush Hour.
   if (!Config::Get(Config::GFX_HACK_EARLY_XFB_OUTPUT))
     OutputField(field, ticks);
 
@@ -848,11 +633,13 @@ void Update(u64 ticks)
   // in case frame counter display is enabled
 
   if (s_half_line_count == 0 || s_half_line_count == GetHalfLinesPerEvenField())
+  {
     Movie::FrameUpdate();
 
-  // If this half-line is at some boundary of the "active video lines" in either field, we either
-  // need to (a) send a request to the GPU thread to actually render the XFB, or (b) increment
-  // the number of frames we've actually drawn
+    // ANGARD: Run once at the beginning of each full emulated frame.
+    if (s_half_line_count == 0)
+      Core::FrameUpdateOnCPUThread();
+  }
 
   if (s_half_line_count == s_even_field_first_hl)
   {
@@ -871,13 +658,8 @@ void Update(u64 ticks)
     EndField(FieldType::Odd, ticks);
   }
 
-  // If this half-line is at a field boundary, deal with frame stepping before potentially
-  // dealing with SI polls, but after potentially sending a swap request to the GPU thread
-
   if (s_half_line_count == 0 || s_half_line_count == GetHalfLinesPerEvenField())
     Core::Callback_NewField();
-
-  // If an SI poll is scheduled to happen on this half-line, do it!
 
   if (s_half_line_of_next_si_poll == s_half_line_count)
   {
@@ -887,20 +669,14 @@ void Update(u64 ticks)
     s_half_line_of_next_si_poll += 2 * SerialInterface::GetPollXLines();
   }
 
-  // If this half-line is at the actual boundary of either field, schedule an SI poll to happen
-  // some number of half-lines in the future
-
   if (s_half_line_count == 0)
   {
-    s_half_line_of_next_si_poll = num_half_lines_for_si_poll;  // first results start at vsync
+    s_half_line_of_next_si_poll = num_half_lines_for_si_poll;
   }
   if (s_half_line_count == GetHalfLinesPerEvenField())
   {
     s_half_line_of_next_si_poll = GetHalfLinesPerEvenField() + num_half_lines_for_si_poll;
   }
-
-  // Move to the next half-line and potentially roll-over the count to zero. If we've reached
-  // the beginning of a new full-line, update the timer
 
   s_half_line_count++;
   if (s_half_line_count == GetHalfLinesPerEvenField() + GetHalfLinesPerOddField())
@@ -912,9 +688,6 @@ void Update(u64 ticks)
   {
     s_ticks_last_line_start = CoreTiming::GetTicks();
   }
-
-  // Check if we need to assert IR_INT. Note that the granularity of our current horizontal
-  // position is limited to half-lines.
 
   for (UVIInterruptRegister& reg : m_InterruptRegister)
   {
@@ -956,12 +729,10 @@ void FakeVIUpdate(u32 xfb_address, u32 fb_width, u32 fb_stride, u32 fb_height)
   if ((s_half_line_count - s_even_field_first_hl) % total_halflines <
       (s_half_line_count - s_odd_field_first_hl) % total_halflines)
   {
-    // Even/Bottom field is next.
     m_XFBInfoBottom.FBB = interlaced ? (xfb_address + fb_width * 2) >> 5 : xfb_address >> 5;
   }
   else
   {
-    // Odd/Top field is next
     m_XFBInfoTop.FBB = (xfb_address >> 5);
   }
 }
