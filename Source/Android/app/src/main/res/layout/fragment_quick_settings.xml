@@ -236,6 +236,12 @@
             android:text="MANUAL BLAST" />
 
         <Button
+            android:id="@+id/angard_corrupt_audio"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="CORRUPT AUDIO" />
+
+        <Button
             android:id="@+id/angard_emergency_stop"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
