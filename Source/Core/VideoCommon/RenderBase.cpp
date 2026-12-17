@@ -669,41 +669,85 @@ float Renderer::CalculateDrawAspectRatio() const
   return aspect_ratio;
 }
 
+
 void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
                                            MathUtil::Rectangle<int>& src)
 {
-    float scale = g_ActiveConfig.fDisplayScale;
+  const float scale = g_ActiveConfig.fDisplayScale;
 
-    int delta_x = std::lround(dst.GetWidth() * (scale - 1.0f) / 4.0f);
-    int delta_y = std::lround(dst.GetHeight() * (scale - 1.0f) / 4.0f);
+  const int original_width = dst.GetWidth();
+  const int original_height = dst.GetHeight();
 
-    dst.left = dst.left - delta_x;
-    dst.top = dst.top - delta_y;
-    dst.right = dst.right + delta_x;
-    dst.bottom = dst.bottom + delta_y;
+  const int original_source_width = src.GetWidth();
+  const int original_source_height = src.GetHeight();
 
-    if (dst.GetWidth() > m_backbuffer_width)
-    {
-        delta_x =
-                std::lround(src.GetWidth() * (1.0f - m_backbuffer_width / (float)dst.GetWidth()) / 2.0f);
-        src.left += delta_x;
-        src.right -= delta_x;
+  const int delta_x = std::lround(original_width * (scale - 1.0f) / 4.0f);
+  const int delta_y = std::lround(original_height * (scale - 1.0f) / 4.0f);
 
-        dst.left = 0;
-        dst.right = m_backbuffer_width;
-    }
+  // Expand or shrink the image around its original size.
+  dst.left -= delta_x;
+  dst.top -= delta_y;
+  dst.right += delta_x;
+  dst.bottom += delta_y;
 
-    if (dst.GetHeight() > m_backbuffer_height)
-    {
-        delta_y =
-                std::lround(src.GetHeight() * (1.0f - m_backbuffer_height / (float)dst.GetHeight()) / 2.0f);
-        src.top += delta_y;
-        src.bottom -= delta_y;
+  // Shift the image toward the upper-left as Display Scale increases.
+  // Smaller values move it back toward the center.
+  dst.left -= delta_x;
+  dst.right -= delta_x;
+  dst.top -= delta_y;
+  dst.bottom -= delta_y;
 
-        dst.top = 0;
-        dst.bottom = m_backbuffer_height;
-    }
+  const int target_width = dst.GetWidth();
+  const int target_height = dst.GetHeight();
+
+  if (target_width <= 0 || target_height <= 0)
+    return;
+
+  // Clip the left edge while keeping the image's original proportions.
+  if (dst.left < 0)
+  {
+    const int clipped = -dst.left;
+    const int source_clip = std::lround(
+        original_source_width * (clipped / static_cast<float>(target_width)));
+
+    src.left += source_clip;
+    dst.left = 0;
+  }
+
+  // Clip the right edge.
+  if (dst.right > m_backbuffer_width)
+  {
+    const int clipped = dst.right - m_backbuffer_width;
+    const int source_clip = std::lround(
+        original_source_width * (clipped / static_cast<float>(target_width)));
+
+    src.right -= source_clip;
+    dst.right = m_backbuffer_width;
+  }
+
+  // Clip the top edge.
+  if (dst.top < 0)
+  {
+    const int clipped = -dst.top;
+    const int source_clip = std::lround(
+        original_source_height * (clipped / static_cast<float>(target_height)));
+
+    src.top += source_clip;
+    dst.top = 0;
+  }
+
+  // Clip the bottom edge.
+  if (dst.bottom > m_backbuffer_height)
+  {
+    const int clipped = dst.bottom - m_backbuffer_height;
+    const int source_clip = std::lround(
+        original_source_height * (clipped / static_cast<float>(target_height)));
+
+    src.bottom -= source_clip;
+    dst.bottom = m_backbuffer_height;
+  }
 }
+
 
 bool Renderer::IsHeadless() const
 {
