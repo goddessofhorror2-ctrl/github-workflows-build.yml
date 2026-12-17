@@ -1,7 +1,8 @@
 // Copyright 2003 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "Core/PowerPC/MMU.h"
+#include "Core/PowerPC/MMU.h"#include
+#include "Core/ANGARD.h"
 
 #include <cstddef>
 #include <cstring>
@@ -225,6 +226,9 @@ static T ReadFromHardware(u32 em_address)
     return bswap(value);
   }
 
+  ANGARD_SCRATCH::g_active_bytes.Track(
+    em_address & Memory::GetRamMask(), sizeof(T));
+  
   if (Memory::m_pEXRAM && (em_address >> 28) == 0x1 &&
       (em_address & 0x0FFFFFFF) < Memory::GetExRamSizeReal())
   {
@@ -380,6 +384,10 @@ static void WriteToHardware(u32 em_address, const u32 data, const u32 size)
     std::memcpy(&Memory::m_pRAM[em_address & Memory::GetRamMask()], &swapped_data, size);
     return;
   }
+
+  ANGARD_SCRATCH::g_active_bytes.Track(
+    em_address & Memory::GetRamMask(), size);
+
 
   if (Memory::m_pEXRAM && (em_address >> 28) == 0x1 &&
       (em_address & 0x0FFFFFFF) < Memory::GetExRamSizeReal())
