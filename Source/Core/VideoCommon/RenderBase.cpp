@@ -669,7 +669,6 @@ float Renderer::CalculateDrawAspectRatio() const
   return aspect_ratio;
 }
 
-
 void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
                                            MathUtil::Rectangle<int>& src)
 {
@@ -690,12 +689,11 @@ void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
   dst.right += delta_x;
   dst.bottom += delta_y;
 
-  // Shift the image toward the upper-left as Display Scale increases.
-  // Smaller values move it back toward the center.
-  dst.left -= delta_x;
-  dst.right -= delta_x;
-  dst.top -= delta_y;
-  dst.bottom -= delta_y;
+  // Reverse the previous position shift.
+  dst.left += delta_x;
+  dst.right += delta_x;
+  dst.top += delta_y;
+  dst.bottom += delta_y;
 
   const int target_width = dst.GetWidth();
   const int target_height = dst.GetHeight();
@@ -703,7 +701,6 @@ void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
   if (target_width <= 0 || target_height <= 0)
     return;
 
-  // Clip the left edge while keeping the image's original proportions.
   if (dst.left < 0)
   {
     const int clipped = -dst.left;
@@ -714,7 +711,6 @@ void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
     dst.left = 0;
   }
 
-  // Clip the right edge.
   if (dst.right > m_backbuffer_width)
   {
     const int clipped = dst.right - m_backbuffer_width;
@@ -725,7 +721,6 @@ void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
     dst.right = m_backbuffer_width;
   }
 
-  // Clip the top edge.
   if (dst.top < 0)
   {
     const int clipped = -dst.top;
@@ -736,12 +731,16 @@ void Renderer::AdjustRectanglesToFitBounds(MathUtil::Rectangle<int>& dst,
     dst.top = 0;
   }
 
-  // Clip the bottom edge.
   if (dst.bottom > m_backbuffer_height)
   {
     const int clipped = dst.bottom - m_backbuffer_height;
     const int source_clip = std::lround(
         original_source_height * (clipped / static_cast<float>(target_height)));
+
+    src.bottom -= source_clip;
+    dst.bottom = m_backbuffer_height;
+  }
+}
 
     src.bottom -= source_clip;
     dst.bottom = m_backbuffer_height;
