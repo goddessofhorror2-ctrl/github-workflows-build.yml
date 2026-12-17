@@ -40,6 +40,9 @@ u32 BlastRegion(u8* memory, u32 size, s32 intensity, u64& seed)
 
   for (u32 i = 0; i < operations; ++i)
   {
+    if (s_emergency_stopped.load())
+      break;
+
     const u32 offset =
         0x1000 + static_cast<u32>(NextRandom(seed) % usable);
 
@@ -109,6 +112,10 @@ bool IsCorruptionEnabled(AudioCorruption corruption)
 void SetEmergencyStop(bool stopped)
 {
   s_emergency_stopped.store(stopped);
+
+  // Connect the existing emergency stop to the engine header.
+  ANGARD_SCRATCH::SetEngineEmergencyStop(stopped);
+
   s_engine_stopped.store(stopped);
   s_engine_corruptor.SetEmergencyStop(stopped);
 }
@@ -179,7 +186,8 @@ void ResetEngineUnits()
 u32 RunEngineStep(Memory& memory)
 {
   if (s_engine_stopped.load() ||
-      s_emergency_stopped.load())
+      s_emergency_stopped.load() ||
+      IsEngineEmergencyStopped())
   {
     return 0;
   }
