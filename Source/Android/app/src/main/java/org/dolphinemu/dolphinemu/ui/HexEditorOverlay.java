@@ -19,7 +19,7 @@ public final class HexEditorOverlay extends LinearLayout
   private static final int RAM = 0;
   private static final int EXRAM = 1;
   private static final int BYTES_PER_ROW = 4;
-  private static final int ROWS_VISIBLE = 8;
+  private static final int ROWS_VISIBLE = 4;
   private static final long REFRESH_DELAY = 250;
 
   private final TextView mRamDisplay;
@@ -136,7 +136,7 @@ public final class HexEditorOverlay extends LinearLayout
     scroll.addView(display);
 
     LayoutParams params = new LayoutParams(
-            LayoutParams.MATCH_PARENT, dp(78));
+            LayoutParams.MATCH_PARENT, dp(42));
 
     addView(scroll, params);
   }
