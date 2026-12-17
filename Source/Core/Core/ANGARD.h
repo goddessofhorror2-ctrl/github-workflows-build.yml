@@ -104,6 +104,7 @@ public:
     m_ranges.clear();
   }
 
+  
   void Track(u32 start, u32 size)
   {
     if (size == 0)
@@ -111,10 +112,58 @@ public:
 
     std::lock_guard<std::mutex> lock(m_mutex);
 
+    u64 merged_start = start;
+    u64 merged_end = static_cast<u64>(start) + size;
+
+    // Reject ranges that overflow the 32-bit address space.
+    if (merged_end > (static_cast<u64>(UINT32_MAX) + 1))
+      return;
+
+    // Keep ranges sorted and merge overlapping or adjacent ranges.
+    auto it = std::lower_bound(
+        m_ranges.begin(), m_ranges.end(), start,
+        [](const ActiveByteRange& range, u32 address)
+        {
+          return range.start < address;
+        });
+
+    // Merge with the previous range when they overlap or touch.
+    if (it != m_ranges.begin())
+    {
+      auto previous = it - 1;
+      const u64 previous_end =
+          static_cast<u64>(previous->start) + previous->size;
+
+      if (previous_end >= merged_start)
+      {
+        merged_start = previous->start;
+        merged_end = std::max(merged_end, previous_end);
+        it = m_ranges.erase(previous);
+      }
+    }
+
+    // Merge every following range that overlaps or touches.
+    while (it != m_ranges.end() &&
+           static_cast<u64>(it->start) <= merged_end)
+    {
+      const u64 range_end =
+          static_cast<u64>(it->start) + it->size;
+
+      merged_end = std::max(merged_end, range_end);
+      it = m_ranges.erase(it);
+    }
+
+    const u64 merged_size = merged_end - merged_start;
+
+    if (merged_size == 0 || merged_size > UINT32_MAX)
+      return;
+
     if (m_ranges.size() >= MAX_ACTIVE_RANGES)
       return;
 
-    m_ranges.push_back({start, size});
+    m_ranges.insert(
+        it, {static_cast<u32>(merged_start),
+             static_cast<u32>(merged_size)});
   }
 
   std::vector<ActiveByteRange> Snapshot() const
