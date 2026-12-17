@@ -27,18 +27,15 @@ u64 NextRandom(u64& state)
   return state * 0x2545F4914F6CDD1DULL;
 }
 
-u32 BlastRegion(u8* memory, u32 size, s32 intensity, u64& seed)
+u32 BlastRegion(u8* memory, u32 size, u32 intensity, u64& seed)
 {
-  if (!memory || size <= 0x1000 || intensity == 0)
+  if (!memory || size <= 0x1000)
     return 0;
 
   const u32 usable = size - 0x1000;
-  const u32 operations =
-      static_cast<u32>(intensity < 0 ? -intensity : intensity);
-
   u32 changed = 0;
 
-  for (u32 i = 0; i < operations; ++i)
+  for (u32 i = 0; i < intensity; ++i)
   {
     if (s_emergency_stopped.load())
       break;
@@ -51,10 +48,7 @@ u32 BlastRegion(u8* memory, u32 size, s32 intensity, u64& seed)
 
     const u8 old_value = memory[offset];
 
-    if (intensity > 0)
-      memory[offset] |= bit;
-    else
-      memory[offset] &= static_cast<u8>(~bit);
+    memory[offset] |= bit;
 
     if (memory[offset] != old_value)
       ++changed;
@@ -76,7 +70,7 @@ namespace ANGARD
 {
 void SetAudioCorruptionIntensity(u32 intensity)
 {
-  s_audio_intensity.store(std::min(intensity, 20000U));
+  s_audio_intensity.store(std::clamp(intensity, 50U, 1700U));
 }
 
 u32 GetAudioCorruptionIntensity()
@@ -113,7 +107,6 @@ void SetEmergencyStop(bool stopped)
 {
   s_emergency_stopped.store(stopped);
 
-  // Connect the existing emergency stop to the engine header.
   ANGARD_SCRATCH::SetEngineEmergencyStop(stopped);
 
   s_engine_stopped.store(stopped);
@@ -130,15 +123,7 @@ u32 ManualBlast(Core::System&, u32 intensity, u64 seed, u32 target)
   if (IsEmergencyStopped() || !Memory::IsInitialized())
     return 0;
 
-  // Preserve the signed value passed through the existing JNI u32 interface.
-  const s32 signed_intensity = static_cast<s32>(intensity);
-
-  if (signed_intensity == 0)
-    return 0;
-
-  // Keep manual corruption within the requested -250 to +250 range.
-  const s32 safe_intensity =
-      std::clamp(signed_intensity, -250, 250);
+  const u32 safe_intensity = std::clamp(intensity, 50U, 1700U);
 
   u32 changed = 0;
 
