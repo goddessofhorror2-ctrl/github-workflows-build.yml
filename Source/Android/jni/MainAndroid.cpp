@@ -1,3 +1,4 @@
+
 // Copyright 2003 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -824,6 +825,14 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_angardManualBlast(
         static_cast<u32>(target));
   });
   return static_cast<jint>(changed);
+}
+
+// ANGARD audio corruption intensity JNI bridge.
+JNIEXPORT void JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetAudioCorruptionIntensity(
+    JNIEnv*, jclass, jint intensity)
+{
+  ANGARD::SetAudioCorruptionIntensity(static_cast<u32>(intensity));
 }
 
 JNIEXPORT void JNICALL
