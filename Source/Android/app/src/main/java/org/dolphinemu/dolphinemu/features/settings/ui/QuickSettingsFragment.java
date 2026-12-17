@@ -4,6 +4,7 @@ package org.dolphinemu.dolphinemu.features.settings.ui;
 import java.util.ArrayList;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.os.Bundle;
 import android.view.View;
@@ -16,6 +17,8 @@ import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.Switch;
+import android.preference.PreferenceManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -37,6 +40,9 @@ import org.dolphinemu.dolphinemu.ui.DividerItemDecoration;
 
 public class QuickSettingsFragment extends Fragment implements SettingsFragmentView
 {
+  private static final String VANGUARD_KILLSWITCH_KEY =
+      "angard_vanguard_killswitch_enabled";
+
   private EmulationActivity mActivity;
   private SettingsAdapter mAdapter;
   private ArrayList<SettingsItem> mSettingsList;
@@ -152,6 +158,37 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
 
     LinearLayout panel = view.findViewById(R.id.angard_panel);
 
+    // Vanguard Killswitch preference.
+    SharedPreferences preferences =
+        PreferenceManager.getDefaultSharedPreferences(requireContext());
+
+    Switch vanguardSwitch = new Switch(requireContext());
+    vanguardSwitch.setText("VANGUARD KILLSWITCH");
+    vanguardSwitch.setTextColor(0xFFFFFFFF);
+    vanguardSwitch.setTextSize(14);
+    vanguardSwitch.setPadding(8, 12, 8, 12);
+
+    boolean killswitchEnabled =
+        preferences.getBoolean(VANGUARD_KILLSWITCH_KEY, true);
+
+    vanguardSwitch.setChecked(killswitchEnabled);
+
+    vanguardSwitch.setOnCheckedChangeListener((button, enabled) ->
+    {
+      preferences.edit()
+          .putBoolean(VANGUARD_KILLSWITCH_KEY, enabled)
+          .apply();
+
+      Toast.makeText(requireContext(),
+          enabled
+              ? "Vanguard Killswitch enabled"
+              : "Vanguard Killswitch disabled",
+          Toast.LENGTH_SHORT).show();
+    });
+
+    int emergencyPosition = panel.indexOfChild(emergencyStop);
+    panel.addView(vanguardSwitch, emergencyPosition + 1);
+
     intensity.setMax(500);
     intensity.setProgress(250);
     mIntensity = 0;
@@ -176,7 +213,6 @@ public class QuickSettingsFragment extends Fragment implements SettingsFragmentV
             {
               applyEngineSettings();
 
-              // Keep audio corruption intensity synchronized with the slider.
               if (mAudioCorruptionEnabled && !mEmergencyStopped)
               {
                 NativeLibrary.angardSetAudioCorruptionIntensity(
