@@ -352,6 +352,31 @@ public final class EmulationActivity extends AppCompatActivity
     FrameLayout root = findViewById(R.id.frame_content);
     root.addView(mHexEditorOverlay, hexParams);
 
+// ANGARD: Opposite-side HEX visibility toggle.
+TextView hexToggle = new TextView(this);
+hexToggle.setText("HEX");
+hexToggle.setTextSize(14);
+hexToggle.setTextColor(android.graphics.Color.WHITE);
+hexToggle.setGravity(Gravity.CENTER);
+hexToggle.setBackgroundColor(0xCC222222);
+hexToggle.setPadding(
+        (int) (12 * density), (int) (10 * density),
+        (int) (12 * density), (int) (10 * density));
+
+FrameLayout.LayoutParams toggleParams = new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        Gravity.CENTER_VERTICAL | Gravity.END);
+
+toggleParams.setMargins(0, 0, (int) (8 * density), 0);
+root.addView(hexToggle, toggleParams);
+
+hexToggle.setOnClickListener(v -> {
+    mHexEditorOverlay.setVisibility(
+            mHexEditorOverlay.getVisibility() == View.VISIBLE
+                    ? View.GONE : View.VISIBLE);
+});
+
     // Find or create the EmulationFragment
     mEmulationFragment = (EmulationFragment) getSupportFragmentManager()
             .findFragmentById(R.id.frame_emulation_fragment);
