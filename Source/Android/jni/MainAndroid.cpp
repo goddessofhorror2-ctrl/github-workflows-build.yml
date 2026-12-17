@@ -11,6 +11,7 @@
 #include "Core/ANGARD.h"
 #include "Core/System.h"
 #include <chrono>
+#include <atomic>
 #include <jni.h>
 #include <memory>
 #include <mutex>
@@ -92,6 +93,10 @@ bool s_need_nonblocking_alert_msg;
 
 Common::Flag s_is_booting;
 bool s_game_metadata_is_valid = false;
+
+// ANGARD Vanguard Killswitch setting.
+std::atomic_bool s_vanguard_killswitch_enabled{true};
+
 }  // Anonymous namespace
 
 void UpdatePointer()
@@ -826,6 +831,14 @@ Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetEmergencyStop(
     JNIEnv*, jclass, jboolean stopped)
 {
   ANGARD::SetEmergencyStop(stopped == JNI_TRUE);
+}
+
+
+JNIEXPORT void JNICALL
+Java_org_dolphinemu_dolphinemu_NativeLibrary_angardSetVanguardKillswitchEnabled(
+    JNIEnv*, jclass, jboolean enabled)
+{
+  s_vanguard_killswitch_enabled.store(enabled == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
