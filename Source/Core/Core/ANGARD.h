@@ -1,6 +1,29 @@
 
 // Copyright 2026 ANGARD contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
+
+/*
+ * ANGARD BYTE-BULLY ANALOGY
+ *
+ * The bully represents the ANGARD corruptor.
+ * The people represent memory bytes.
+ * The bully keeps trying until a byte actually changes.
+ * If one byte refuses to change, the bully moves to another byte.
+ *
+ * When a byte finally changes and produces an observable
+ * visual or audio corruption, ANGARD counts that corruption
+ * as successful and stops forcing that particular target.
+ *
+ * Then the cycle repeats with another corruption attempt.
+ *
+ * The bully's friend represents the Wii emulator.
+ * If the emulator fights back by becoming unstable or crashing,
+ * the corruption cycle must stop to protect the emulator.
+ *
+ * Goal: persistent corruption attempts without sacrificing
+ * emulator stability.
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -54,6 +77,13 @@ inline std::atomic<bool> g_emergency_stop{false};
 // that all game-specific crash-prone addresses are excluded.
 inline constexpr u32 SAFE_MEMORY_START = 0x3100;
 
+// Persistent forcing limits.
+inline constexpr u32 MAX_PENDING_RETRIES = 120;
+inline constexpr u32 MAX_ENFORCEMENT_FAILURES = 120;
+inline constexpr u32 MAX_PENDING_WRITES = 4096;
+inline constexpr u32 MAX_WRITES_PER_FRAME = 128;
+inline constexpr u32 MAX_TARGET_ATTEMPTS_PER_FRAME = 128;
+
 inline void SetEngineEmergencyStop(bool stopped)
 {
   g_emergency_stop.store(stopped);
@@ -102,6 +132,7 @@ struct Unit
   u32 source = 0;
   u32 target = 0;
   u32 value = 0;
+  u32 retries = 0;
 };
 
 struct Settings
@@ -123,11 +154,25 @@ public:
 
   void SetSettings(const Settings& settings)
   {
+    const bool engine_changed = m_settings.engine != settings.engine;
+
     m_settings = settings;
     m_settings.intensity =
         std::min(m_settings.intensity, 20000U);
     m_settings.max_units =
         std::min(m_settings.max_units, 4096U);
+
+    if (engine_changed)
+      ClearUnits();
+
+    while (m_units.size() > m_settings.max_units)
+      m_units.pop_back();
+
+    while (m_pending.size() + m_units.size() >
+           m_settings.max_units && !m_pending.empty())
+    {
+      m_pending.pop_back();
+    }
   }
 
   void SetList(VectorList type, std::vector<u32> values)
@@ -137,21 +182,27 @@ public:
     case VectorList::Giga:
       m_giga = std::move(values);
       break;
+
     case VectorList::NOP:
       m_nop = std::move(values);
       break;
+
     case VectorList::FloatMath:
       m_float_math = std::move(values);
       break;
+
     case VectorList::FloatDivide:
       m_float_divide = std::move(values);
       break;
+
     case VectorList::One:
       m_one = std::move(values);
       break;
+
     case VectorList::Two:
       m_two = std::move(values);
       break;
+
     case VectorList::Extended:
       m_extended = std::move(values);
       break;
@@ -161,6 +212,7 @@ public:
   void ClearUnits()
   {
     m_units.clear();
+    m_pending.clear();
   }
 
   void SetEmergencyStop(bool stopped)
@@ -172,27 +224,50 @@ public:
   {
     if (m_stopped || IsEngineEmergencyStopped() ||
         !memory.read32 || !memory.write32)
+    {
       return 0;
+    }
 
+    // First, maintain previously accepted corruptions.
+    u32 changed = EnforceUnits(memory);
+
+    if (m_stopped || IsEngineEmergencyStopped())
+      return changed;
+
+    // Then create new corruption attempts.
     switch (m_settings.engine)
     {
     case Engine::Vector:
-      return VectorBlast(memory);
+      changed += VectorBlast(memory);
+      break;
 
     case Engine::Nightmare:
-      return NightmareBlast(memory);
+      changed += NightmareBlast(memory);
+      break;
 
     case Engine::Hellgenie:
-      return HellgenieStep(memory);
+      changed += HellgenieStep(memory);
+      break;
 
     case Engine::Pipe:
-      return PipeStep(memory);
+      changed += PipeStep(memory);
+      break;
     }
 
-    return 0;
+    // Finally, retry queued writes.
+    changed += ProcessPending(memory);
+
+    return changed;
   }
 
 private:
+  struct PendingWrite
+  {
+    u32 target = 0;
+    u32 value = 0;
+    u32 retries = 0;
+  };
+
   u64 Random()
   {
     m_seed ^= m_seed >> 12;
@@ -209,71 +284,42 @@ private:
 
     const u32 usable = memory.size - SAFE_MEMORY_START - 3;
 
+    if (usable == 0)
+      return 0;
+
     return SAFE_MEMORY_START +
            static_cast<u32>(Random() % usable);
   }
 
-  // Shared byte-level corruption and verification helper.
-  // Protected addresses are rejected before any memory access.
-  bool WriteDifferent(Memory& memory, u32 address, u32 replacement)
+  bool ReadValue(Memory& memory, u32 address, u32& value)
   {
-    if (!memory.Valid(address))
-      return false;
-
-    constexpr u32 MAX_WRITE_ATTEMPTS = 8;
-
-    for (u32 attempt = 0; attempt < MAX_WRITE_ATTEMPTS; ++attempt)
+    if (m_stopped || IsEngineEmergencyStopped() ||
+        !memory.Valid(address))
     {
-      if (m_stopped || IsEngineEmergencyStopped())
-        return false;
-
-      u32 original = 0;
-
-      if (!memory.read32(address, original))
-        return false;
-
-      u8 original_bytes[4];
-      u8 replacement_bytes[4];
-
-      std::memcpy(original_bytes, &original, sizeof(original_bytes));
-      std::memcpy(replacement_bytes, &replacement, sizeof(replacement_bytes));
-
-      for (u32 i = 0; i < 4; ++i)
-      {
-        if (replacement_bytes[i] == original_bytes[i])
-          replacement_bytes[i] ^= 0x01;
-      }
-
-      u32 final_value = 0;
-      std::memcpy(&final_value, replacement_bytes, sizeof(final_value));
-
-      if (!memory.write32(address, final_value))
-        continue;
-
-      u32 verified = 0;
-
-      if (!memory.read32(address, verified))
-        continue;
-
-      u8 verified_bytes[4];
-      std::memcpy(verified_bytes, &verified, sizeof(verified_bytes));
-
-      bool all_bytes_changed = true;
-
-      for (u32 i = 0; i < 4; ++i)
-      {
-        if (verified_bytes[i] == original_bytes[i])
-        {
-          all_bytes_changed = false;
-          break;
-        }
-      }
-
-      if (all_bytes_changed)
-        return true;
+      return false;
     }
 
-    return false;
+    return memory.read32(address, value);
+  }
+
+  // Writes the requested value and verifies that it stuck.
+  bool WriteAndVerify(Memory& memory, u32 address, u32 value)
+  {
+    if (m_stopped || IsEngineEmergencyStopped() ||
+        !memory.Valid(address))
+    {
+      return false;
+    }
+
+    if (!memory.write32(address, value))
+      return false;
+
+    u32 verified = 0;
+
+    if (!memory.read32(address, verified))
+      return false;
+
+    return verified == value;
   }
 
   const std::vector<u32>& GetList(VectorList type) const
@@ -316,6 +362,172 @@ private:
     return true;
   }
 
+  bool IsTracked(u32 address) const
+  {
+    for (const Unit& unit : m_units)
+    {
+      if (unit.target == address)
+        return true;
+    }
+
+    for (const PendingWrite& pending : m_pending)
+    {
+      if (pending.target == address)
+        return true;
+    }
+
+    return false;
+  }
+
+  bool QueueWrite(u32 address, u32 value)
+  {
+    if (m_stopped || IsEngineEmergencyStopped() ||
+        m_pending.size() >= MAX_PENDING_WRITES ||
+        m_units.size() + m_pending.size() >= m_settings.max_units)
+    {
+      return false;
+    }
+
+    if (address < SAFE_MEMORY_START || IsTracked(address))
+      return false;
+
+    PendingWrite pending;
+    pending.target = address;
+    pending.value = value;
+
+    m_pending.push_back(pending);
+    return true;
+  }
+
+  // Retry queued writes over multiple frames.
+  // A target is accepted only after a read-back confirms the value.
+  u32 ProcessPending(Memory& memory)
+  {
+    u32 changed = 0;
+    u32 attempts = 0;
+    size_t index = 0;
+
+    while (index < m_pending.size() &&
+           attempts < MAX_WRITES_PER_FRAME)
+    {
+      if (m_stopped || IsEngineEmergencyStopped())
+        break;
+
+      PendingWrite& pending = m_pending[index];
+      ++attempts;
+
+      if (!memory.Valid(pending.target))
+      {
+        m_pending.erase(m_pending.begin() + index);
+        continue;
+      }
+
+      if (WriteAndVerify(memory, pending.target, pending.value))
+      {
+        if (m_units.size() < m_settings.max_units)
+        {
+          Unit unit;
+          unit.target = pending.target;
+          unit.value = pending.value;
+          unit.retries = 0;
+
+          m_units.push_back(unit);
+          ++changed;
+        }
+
+        m_pending.erase(m_pending.begin() + index);
+        continue;
+      }
+
+      ++pending.retries;
+
+      if (pending.retries >= MAX_PENDING_RETRIES)
+      {
+        // Give up on this target and let the next attempt
+        // choose a different address.
+        m_pending.erase(m_pending.begin() + index);
+        continue;
+      }
+
+      ++index;
+    }
+
+    return changed;
+  }
+
+  // Re-apply accepted corruptions if the game overwrites them.
+  // This is a bounded background enforcement pass.
+  u32 EnforceUnits(Memory& memory)
+  {
+    u32 changed = 0;
+    u32 attempts = 0;
+
+    for (size_t index = 0; index < m_units.size();)
+    {
+      if (m_stopped || IsEngineEmergencyStopped() ||
+          attempts >= MAX_WRITES_PER_FRAME)
+      {
+        break;
+      }
+
+      Unit& unit = m_units[index];
+
+      if (!memory.Valid(unit.target))
+      {
+        m_units.erase(m_units.begin() + index);
+        continue;
+      }
+
+      u32 current = 0;
+
+      if (!ReadValue(memory, unit.target, current))
+      {
+        ++unit.retries;
+        ++attempts;
+
+        if (unit.retries >= MAX_ENFORCEMENT_FAILURES)
+        {
+          m_units.erase(m_units.begin() + index);
+          continue;
+        }
+
+        ++index;
+        continue;
+      }
+
+      // The game has not overwritten this corruption.
+      if (current == unit.value)
+      {
+        unit.retries = 0;
+        ++index;
+        continue;
+      }
+
+      ++attempts;
+
+      if (WriteAndVerify(memory, unit.target, unit.value))
+      {
+        unit.retries = 0;
+        ++changed;
+        ++index;
+        continue;
+      }
+
+      ++unit.retries;
+
+      if (unit.retries >= MAX_ENFORCEMENT_FAILURES)
+      {
+        // Stop forcing this target after repeated failures.
+        m_units.erase(m_units.begin() + index);
+        continue;
+      }
+
+      ++index;
+    }
+
+    return changed;
+  }
+
   u32 VectorBlast(Memory& memory)
   {
     const auto& limiter = GetList(m_settings.limiter);
@@ -323,44 +535,64 @@ private:
     if (limiter.empty() || GetList(m_settings.value).empty())
       return 0;
 
-    u32 changed = 0;
+    u32 queued = 0;
+    const u32 attempts =
+        std::min(m_settings.intensity, MAX_TARGET_ATTEMPTS_PER_FRAME);
 
-    for (u32 i = 0; i < m_settings.intensity; ++i)
+    for (u32 i = 0; i < attempts; ++i)
     {
       if (m_stopped || IsEngineEmergencyStopped())
         break;
+
+      if (m_units.size() + m_pending.size() >=
+          m_settings.max_units)
+      {
+        break;
+      }
 
       const u32 address = RandomAddress(memory);
       u32 current = 0;
 
       if (!memory.Valid(address) ||
-          !memory.read32(address, current))
+          !ReadValue(memory, address, current))
+      {
         continue;
+      }
 
       if (std::find(limiter.begin(), limiter.end(), current) ==
           limiter.end())
+      {
         continue;
+      }
 
       u32 replacement = 0;
 
       if (!PickValue(m_settings.value, replacement))
         continue;
 
-      if (WriteDifferent(memory, address, replacement))
-        ++changed;
+      if (QueueWrite(address, replacement))
+        ++queued;
     }
 
-    return changed;
+    return queued;
   }
 
   u32 NightmareBlast(Memory& memory)
   {
-    u32 changed = 0;
+    u32 queued = 0;
+    const u32 attempts =
+        std::min(m_settings.intensity, MAX_TARGET_ATTEMPTS_PER_FRAME);
 
-    for (u32 i = 0; i < m_settings.intensity; ++i)
+    for (u32 i = 0; i < attempts; ++i)
     {
       if (m_stopped || IsEngineEmergencyStopped())
         break;
+
+      if (m_units.size() + m_pending.size() >=
+          m_settings.max_units)
+      {
+        break;
+      }
 
       const u32 address = RandomAddress(memory);
 
@@ -369,89 +601,99 @@ private:
 
       const u32 replacement = static_cast<u32>(Random());
 
-      if (WriteDifferent(memory, address, replacement))
-        ++changed;
+      if (QueueWrite(address, replacement))
+        ++queued;
     }
 
-    return changed;
+    return queued;
   }
 
   u32 HellgenieStep(Memory& memory)
   {
-    while (m_units.size() < m_settings.max_units &&
-           m_units.size() < m_settings.intensity)
-    {
-      if (m_stopped || IsEngineEmergencyStopped())
-        return 0;
+    u32 queued = 0;
+    u32 attempts = 0;
 
-      Unit unit;
-      unit.target = RandomAddress(memory);
-      unit.value = static_cast<u32>(Random());
-
-      if (memory.Valid(unit.target))
-        m_units.push_back(unit);
-    }
-
-    u32 changed = 0;
-
-    for (const Unit& unit : m_units)
+    // Keep the target list filled without an unbounded loop.
+    while (m_units.size() + m_pending.size() <
+               m_settings.max_units &&
+           m_units.size() + m_pending.size() <
+               m_settings.intensity &&
+           attempts < MAX_TARGET_ATTEMPTS_PER_FRAME)
     {
       if (m_stopped || IsEngineEmergencyStopped())
         break;
 
-      if (WriteDifferent(memory, unit.target, unit.value))
-        ++changed;
+      ++attempts;
+
+      const u32 address = RandomAddress(memory);
+
+      if (!memory.Valid(address))
+        continue;
+
+      const u32 replacement = static_cast<u32>(Random());
+
+      if (QueueWrite(address, replacement))
+        ++queued;
     }
 
-    return changed;
+    return queued;
   }
 
   u32 PipeStep(Memory& memory)
   {
-    while (m_units.size() < m_settings.max_units &&
-           m_units.size() < m_settings.intensity)
+    u32 queued = 0;
+    u32 attempts = 0;
+
+    // Each pipe unit copies a value from a source address
+    // to a different target address.
+    while (m_units.size() + m_pending.size() <
+               m_settings.max_units &&
+           m_units.size() + m_pending.size() <
+               m_settings.intensity &&
+           attempts < MAX_TARGET_ATTEMPTS_PER_FRAME)
     {
       if (m_stopped || IsEngineEmergencyStopped())
-        return 0;
+        break;
+
+      ++attempts;
 
       Unit unit;
       unit.source = RandomAddress(memory);
       unit.target = RandomAddress(memory);
 
-      if (memory.Valid(unit.source) &&
-          memory.Valid(unit.target))
-        m_units.push_back(unit);
-    }
-
-    u32 changed = 0;
-
-    for (const Unit& unit : m_units)
-    {
-      if (m_stopped || IsEngineEmergencyStopped())
-        break;
+      if (!memory.Valid(unit.source) ||
+          !memory.Valid(unit.target) ||
+          unit.source == unit.target)
+      {
+        continue;
+      }
 
       u32 source_value = 0;
 
-      if (!memory.Valid(unit.source) ||
-          !memory.Valid(unit.target))
+      if (!ReadValue(memory, unit.source, source_value))
         continue;
 
-      if (!memory.read32(unit.source, source_value))
-        continue;
+      if (QueueWrite(unit.target, source_value))
+      {
+        // The source is stored alongside the accepted target
+        // so the pipe can keep reading from the same address.
+        if (!m_pending.empty())
+          m_pending.back().value = source_value;
 
-      if (WriteDifferent(memory, unit.target, source_value))
-        ++changed;
+        ++queued;
+      }
     }
 
-    return changed;
+    return queued;
   }
 
   Settings m_settings;
-  u64 m_seed;
+  u64 m_seed = 0;
 
   bool m_stopped = false;
 
   std::vector<Unit> m_units;
+  std::vector<PendingWrite> m_pending;
 
   std::vector<u32> m_giga;
   std::vector<u32> m_nop;
@@ -462,6 +704,7 @@ private:
   std::vector<u32> m_extended;
 };
 
+// Public engine interface.
 void SetEngineSettings(const Settings& settings);
 void SetEngineList(VectorList type, std::vector<u32> values);
 void SetEngineStopped(bool stopped);
