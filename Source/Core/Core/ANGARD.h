@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -83,6 +84,51 @@ inline constexpr u32 MAX_ENFORCEMENT_FAILURES = 120;
 inline constexpr u32 MAX_PENDING_WRITES = 4096;
 inline constexpr u32 MAX_WRITES_PER_FRAME = 128;
 inline constexpr u32 MAX_TARGET_ATTEMPTS_PER_FRAME = 128;
+
+// Tracks Wii RAM ranges currently identified as active.
+// These addresses are offsets into emulated RAM, never host pointers.
+struct ActiveByteRange
+{
+  u32 start = 0;
+  u32 size = 0;
+};
+
+inline constexpr u32 MAX_ACTIVE_RANGES = 8192;
+
+class ActiveByteTracker
+{
+public:
+  void Clear()
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ranges.clear();
+  }
+
+  void Track(u32 start, u32 size)
+  {
+    if (size == 0)
+      return;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    if (m_ranges.size() >= MAX_ACTIVE_RANGES)
+      return;
+
+    m_ranges.push_back({start, size});
+  }
+
+  std::vector<ActiveByteRange> Snapshot() const
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_ranges;
+  }
+
+private:
+  mutable std::mutex m_mutex;
+  std::vector<ActiveByteRange> m_ranges;
+};
+
+inline ActiveByteTracker g_active_bytes;
 
 inline void SetEngineEmergencyStop(bool stopped)
 {
@@ -276,19 +322,37 @@ private:
     return m_seed * 0x2545F4914F6CDD1DULL;
   }
 
-  // Select only addresses outside the reserved low-memory area.
+  // Select a valid 4-byte target entirely inside an active range.
   u32 RandomAddress(const Memory& memory)
   {
-    if (memory.size <= SAFE_MEMORY_START + 4)
+    const auto active_ranges = g_active_bytes.Snapshot();
+
+    if (active_ranges.empty())
       return 0;
 
-    const u32 usable = memory.size - SAFE_MEMORY_START - 3;
+    for (u32 attempt = 0; attempt < 32; ++attempt)
+    {
+      const ActiveByteRange& range =
+          active_ranges[Random() % active_ranges.size()];
 
-    if (usable == 0)
-      return 0;
+      if (range.start < SAFE_MEMORY_START ||
+          range.start >= memory.size || range.size < 4)
+        continue;
 
-    return SAFE_MEMORY_START +
-           static_cast<u32>(Random() % usable);
+      const u32 available = memory.size - range.start;
+      const u32 usable = std::min(range.size, available);
+
+      if (usable < 4)
+        continue;
+
+      const u32 address = range.start +
+          static_cast<u32>(Random() % (usable - 3));
+
+      if (memory.Valid(address))
+        return address;
+    }
+
+    return 0;
   }
 
   bool ReadValue(Memory& memory, u32 address, u32& value)
