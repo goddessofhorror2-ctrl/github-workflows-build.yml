@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Core/PowerPC/Jit64/Jit.h"
+#include "Core/ANGARD.h"
 
 #include <map>
 #include <sstream>
@@ -50,6 +51,58 @@
 
 using namespace Gen;
 using namespace PowerPC;
+
+
+// Track guest instruction bytes when an x64 JIT block executes.
+static void TrackANGARDJitBlock(const JitBlock* block)
+{
+  if (!block)
+    return;
+
+  const u32 ram_size = Memory::GetRamSizeReal();
+
+  u32 range_start = 0;
+  u32 range_end = 0;
+  bool have_range = false;
+
+  auto flush_range = [&]()
+  {
+    if (have_range)
+      ANGARD_SCRATCH::g_active_bytes.Track(
+          range_start, range_end - range_start);
+  };
+
+  for (u32 address : block->physical_addresses)
+  {
+    if (address >= ram_size)
+    {
+      flush_range();
+      have_range = false;
+      continue;
+    }
+
+    if (!have_range)
+    {
+      range_start = address;
+      range_end = address + 4;
+      have_range = true;
+    }
+    else if (address == range_end)
+    {
+      range_end = address + 4;
+    }
+    else
+    {
+      flush_range();
+      range_start = address;
+      range_end = address + 4;
+      have_range = true;
+    }
+  }
+
+  flush_range();
+}
+
 
 // Dolphin's PowerPC->x86_64 JIT dynamic recompiler
 // Written mostly by ector (hrydgard)
@@ -919,6 +972,11 @@ bool Jit64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
   u8* const start = AlignCode4();
   b->checkedEntry = start;
   b->normalEntry = start;
+
+    // Track guest instruction bytes when this x64 JIT block executes.
+  ABI_PushRegistersAndAdjustStack({}, 0);
+  ABI_CallFunctionC(TrackANGARDJitBlock, b);
+  ABI_PopRegistersAndAdjustStack({}, 0);
 
   // Used to get a trace of the last few blocks before a crash, sometimes VERY useful
   if (ImHereDebug)
