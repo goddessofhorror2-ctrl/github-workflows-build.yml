@@ -74,8 +74,6 @@ using u64 = uint64_t;
 inline std::atomic<bool> g_emergency_stop{false};
 
 // Reserve the Wii low-memory system area.
-// This protects system structures, but does not guarantee
-// that all game-specific crash-prone addresses are excluded.
 inline constexpr u32 SAFE_MEMORY_START = 0x3100;
 
 // Persistent forcing limits.
@@ -104,7 +102,6 @@ public:
     m_ranges.clear();
   }
 
-  
   void Track(u32 start, u32 size)
   {
     if (size == 0)
@@ -112,14 +109,13 @@ public:
 
     std::lock_guard<std::mutex> lock(m_mutex);
 
+    // Use 64-bit temporary arithmetic to detect overflow.
     u64 merged_start = start;
     u64 merged_end = static_cast<u64>(start) + size;
 
-    // Reject ranges that overflow the 32-bit address space.
     if (merged_end > (static_cast<u64>(UINT32_MAX) + 1))
       return;
 
-    // Keep ranges sorted and merge overlapping or adjacent ranges.
     auto it = std::lower_bound(
         m_ranges.begin(), m_ranges.end(), start,
         [](const ActiveByteRange& range, u32 address)
@@ -127,7 +123,6 @@ public:
           return range.start < address;
         });
 
-    // Merge with the previous range when they overlap or touch.
     if (it != m_ranges.begin())
     {
       auto previous = it - 1;
@@ -142,7 +137,6 @@ public:
       }
     }
 
-    // Merge every following range that overlaps or touches.
     while (it != m_ranges.end() &&
            static_cast<u64>(it->start) <= merged_end)
     {
@@ -323,13 +317,11 @@ public:
       return 0;
     }
 
-    // First, maintain previously accepted corruptions.
     u32 changed = EnforceUnits(memory);
 
     if (m_stopped || IsEngineEmergencyStopped())
       return changed;
 
-    // Then create new corruption attempts.
     switch (m_settings.engine)
     {
     case Engine::Vector:
@@ -349,7 +341,6 @@ public:
       break;
     }
 
-    // Finally, retry queued writes.
     changed += ProcessPending(memory);
 
     return changed;
@@ -363,6 +354,7 @@ private:
     u32 retries = 0;
   };
 
+  // The seed remains 64-bit; guest memory operations do not.
   u64 Random()
   {
     m_seed ^= m_seed >> 12;
@@ -415,7 +407,6 @@ private:
     return memory.read32(address, value);
   }
 
-  // Writes the requested value and verifies that it stuck.
   bool WriteAndVerify(Memory& memory, u32 address, u32 value)
   {
     if (m_stopped || IsEngineEmergencyStopped() ||
@@ -512,8 +503,6 @@ private:
     return true;
   }
 
-  // Retry queued writes over multiple frames.
-  // A target is accepted only after a read-back confirms the value.
   u32 ProcessPending(Memory& memory)
   {
     u32 changed = 0;
@@ -556,8 +545,6 @@ private:
 
       if (pending.retries >= MAX_PENDING_RETRIES)
       {
-        // Give up on this target and let the next attempt
-        // choose a different address.
         m_pending.erase(m_pending.begin() + index);
         continue;
       }
@@ -568,8 +555,6 @@ private:
     return changed;
   }
 
-  // Re-apply accepted corruptions if the game overwrites them.
-  // This is a bounded background enforcement pass.
   u32 EnforceUnits(Memory& memory)
   {
     u32 changed = 0;
@@ -608,7 +593,6 @@ private:
         continue;
       }
 
-      // The game has not overwritten this corruption.
       if (current == unit.value)
       {
         unit.retries = 0;
@@ -630,7 +614,6 @@ private:
 
       if (unit.retries >= MAX_ENFORCEMENT_FAILURES)
       {
-        // Stop forcing this target after repeated failures.
         m_units.erase(m_units.begin() + index);
         continue;
       }
@@ -726,7 +709,6 @@ private:
     u32 queued = 0;
     u32 attempts = 0;
 
-    // Keep the target list filled without an unbounded loop.
     while (m_units.size() + m_pending.size() <
                m_settings.max_units &&
            m_units.size() + m_pending.size() <
@@ -757,8 +739,6 @@ private:
     u32 queued = 0;
     u32 attempts = 0;
 
-    // Each pipe unit copies a value from a source address
-    // to a different target address.
     while (m_units.size() + m_pending.size() <
                m_settings.max_units &&
            m_units.size() + m_pending.size() <
@@ -788,8 +768,6 @@ private:
 
       if (QueueWrite(unit.target, source_value))
       {
-        // The source is stored alongside the accepted target
-        // so the pipe can keep reading from the same address.
         if (!m_pending.empty())
           m_pending.back().value = source_value;
 
@@ -801,6 +779,8 @@ private:
   }
 
   Settings m_settings;
+
+  // Random seed is intentionally 64-bit.
   u64 m_seed = 0;
 
   bool m_stopped = false;
