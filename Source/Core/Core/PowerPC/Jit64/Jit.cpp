@@ -975,7 +975,8 @@ bool Jit64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
 
     // Track guest instruction bytes when this x64 JIT block executes.
   ABI_PushRegistersAndAdjustStack({}, 0);
-  ABI_CallFunctionC(TrackANGARDJitBlock, b);
+  MOV(64, R(ABI_PARAM1), ImmPtr(b));
+  ABI_CallFunction(TrackANGARDJitBlock);
   ABI_PopRegistersAndAdjustStack({}, 0);
 
   // Used to get a trace of the last few blocks before a crash, sometimes VERY useful
