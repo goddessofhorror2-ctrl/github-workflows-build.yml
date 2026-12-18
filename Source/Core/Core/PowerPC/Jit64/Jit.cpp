@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Core/PowerPC/Jit64/Jit.h"
-#include "Core/ANGARD.h"
 
 #include <map>
 #include <sstream>
@@ -52,56 +51,6 @@
 using namespace Gen;
 using namespace PowerPC;
 
-
-// Track guest instruction bytes when an x64 JIT block executes.
-static void TrackANGARDJitBlock(const JitBlock* block)
-{
-  if (!block)
-    return;
-
-  const u32 ram_size = Memory::GetRamSizeReal();
-
-  u32 range_start = 0;
-  u32 range_end = 0;
-  bool have_range = false;
-
-  auto flush_range = [&]()
-  {
-    if (have_range)
-      ANGARD_SCRATCH::g_active_bytes.Track(
-          range_start, range_end - range_start);
-  };
-
-  for (u32 address : block->physical_addresses)
-  {
-    if (address >= ram_size)
-    {
-      flush_range();
-      have_range = false;
-      continue;
-    }
-
-    if (!have_range)
-    {
-      range_start = address;
-      range_end = address + 4;
-      have_range = true;
-    }
-    else if (address == range_end)
-    {
-      range_end = address + 4;
-    }
-    else
-    {
-      flush_range();
-      range_start = address;
-      range_end = address + 4;
-      have_range = true;
-    }
-  }
-
-  flush_range();
-}
 
 
 // Dolphin's PowerPC->x86_64 JIT dynamic recompiler
@@ -732,7 +681,12 @@ void Jit64::WriteBLRExit()
 
 void Jit64::WriteRfiExitDestInRSCRATCH()
 {
-  MOV(32, PPCSTATE(pc), R(RSCRATCH));
+  MOV(32, P```
+
+**Part 2 of 2 — continue immediately after Part 1**
+
+```cpp
+CSTATE(pc), R(RSCRATCH));
   MOV(32, PPCSTATE(npc), R(RSCRATCH));
   Cleanup();
   ABI_PushRegistersAndAdjustStack({}, 0);
@@ -972,12 +926,6 @@ bool Jit64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
   u8* const start = AlignCode4();
   b->checkedEntry = start;
   b->normalEntry = start;
-
-    // Track guest instruction bytes when this x64 JIT block executes.
-  ABI_PushRegistersAndAdjustStack({}, 0);
-  MOV(64, R(ABI_PARAM1), ImmPtr(b));
-  ABI_CallFunction(TrackANGARDJitBlock);
-  ABI_PopRegistersAndAdjustStack({}, 0);
 
   // Used to get a trace of the last few blocks before a crash, sometimes VERY useful
   if (ImHereDebug)
@@ -1324,6 +1272,679 @@ void Jit64::IntializeSpeculativeConstants()
   // constant, guess that it is actually a constant input, and specialize the block based on this
   // assumption. This happens when there are branches in code writing to the gather pipe, but only
   // the first block loads the constant.
+  // Insert a check at the start of the block to verify that the value is actually constant.
+  // This can save a lot of backpatching and optimize gather pipe writes in more places.
+  const u8* target = nullptr;
+  for (auto i : code_block.m_gpr_inputs)
+  {
+    u32 compileTimeValue = PowerPC::ppcState.gpr[i];
+    if (PowerPC::IsOptimizableGatherPipeWrite(compileTimeValue) ||
+        PowerPC::IsOptimizableGatherPipeWrite(compileTimeValue - 0x8000) ||
+        compileTimeValue == 0xCC000000)
+    {
+      if (!target)
+      {
+        SwitchToFarCode();
+        target = GetCodePtr();
+        MOV(32, PPCSTATE(pc), Imm32(js.blockStart));
+        ABI_PushRegistersAndAdjustStack({}, 0);
+        ABI_CallFunctionC(JitInterface::CompileExceptionCheck,
+                          static_cast<u32>(JitInterface::ExceptionType::SpeculativeConstants));
+        ABI_PopRegistersAndAdjustStack({}, 0);
+        JMP(asm_routines.dispatcher, true);
+        SwitchToNearCode();
+      }
+      CMP(32, PPCSTATE(gpr[i]), Imm32(compileTimeValue));
+      J_CC(CC_NZ, target);
+      gpr.SetImmediate32(i, compileTimeValue, false);
+    }
+  }
+}
+
+bool Jit64::HandleFunctionHooking(u32 address)
+{
+  return HLE::ReplaceFunctionIfPossible(address, [&](u32 hook_index, HLE::HookType type) {
+    HLEFunction(hook_index);
+
+    if (type != HLE::HookType::Replace)
+      return false;
+
+    MOV(32, R(RSCRATCH), PPCSTATE(npc));
+    js.downcountAmount += js.st.numCycles;
+    WriteExitDestInRSCRATCH();
+    return true;
+  });
+}
+
+void LogGeneratedX86(size_t size, const PPCAnalyst::CodeBuffer& code_buffer, const u8* normalEntry,
+                     const JitBlock* b)
+{
+  for (size_t i = 0; i < size; i++)
+  {
+    const PPCAnalyst::CodeOp& op = code_buffer[i];
+    const std::string disasm = Common::GekkoDisassembler::Disassemble(op.inst.hex, op.address);
+    DEBUG_LOG_FMT(DYNA_REC, "IR_X86 PPC: {:08x} {}\n", op.address, disasm);
+  }
+
+  disassembler x64disasm;
+  x64disasm.set_syntax_intel();
+
+  u64 disasmPtr = reinterpret_cast<u64>(normalEntry);
+  const u8* end = normalEntry + b->codeSize;
+
+  while (reinterpret_cast<u8*>(disasmPtr) < end)
+  {
+    char sptr[1000] = "";
+    disasmPtr += x64disasm.disasm64(disasmPtr, disasmPtr, reinterpret_cast<u8*>(disasmPtr), sptr);
+    DEBUG_LOG_FMT(DYNA_REC, "IR_X86 x86: {}", sptr);
+  }
+
+  if (b->codeSize <= 250)
+  {
+    std::ostringstream ss;
+    ss << std::hex;
+    for (u8 i = 0; i <= b->codeSize; i++)
+    {
+      ss.width(2);
+      ss.fill('0');
+      ss << static_cast<u32>(*(normalEntry + i));
+    }
+    DEBUG_LOG_FMT(DYNA_REC, "IR_X86 bin: {}\n\n\n", ss.str());
+  }
+}
+  CMP(64, R(RSCRATCH), MDisp(RSP, 8));
+  J_CC(CC_NE, asm_routines.dispatcher_mispredicted_blr);
+  SUB(32, PPCSTATE(downcount), R(RSCRATCH2));
+  RET();
+}
+
+void Jit64::WriteRfiExitDestInRSCRATCH()
+{
+  MOV(32, PPCSTATE(pc), R(RSCRATCH));
+  MOV(32, PPCSTATE(npc), R(RSCRATCH));
+  Cleanup();
+  ABI_PushRegistersAndAdjustStack({}, 0);
+  ABI_CallFunction(PowerPC::CheckExceptions);
+  ABI_PopRegistersAndAdjustStack({}, 0);
+  SUB(32, PPCSTATE(downcount), Imm32(js.downcountAmount));
+  JMP(asm_routines.dispatcher, true);
+}
+
+void Jit64::WriteIdleExit(u32 destination)
+{
+  ABI_PushRegistersAndAdjustStack({}, 0);
+  ABI_CallFunction(CoreTiming::Idle);
+  ABI_PopRegistersAndAdjustStack({}, 0);
+  MOV(32, PPCSTATE(pc), Imm32(destination));
+  WriteExceptionExit();
+}
+
+void Jit64::WriteExceptionExit()
+{
+  Cleanup();
+  MOV(32, R(RSCRATCH), PPCSTATE(pc));
+  MOV(32, PPCSTATE(npc), R(RSCRATCH));
+  ABI_PushRegistersAndAdjustStack({}, 0);
+  ABI_CallFunction(PowerPC::CheckExceptions);
+  ABI_PopRegistersAndAdjustStack({}, 0);
+  SUB(32, PPCSTATE(downcount), Imm32(js.downcountAmount));
+  JMP(asm_routines.dispatcher, true);
+}
+
+void Jit64::WriteExternalExceptionExit()
+{
+  Cleanup();
+  MOV(32, R(RSCRATCH), PPCSTATE(pc));
+  MOV(32, PPCSTATE(npc), R(RSCRATCH));
+  ABI_PushRegistersAndAdjustStack({}, 0);
+  ABI_CallFunction(PowerPC::CheckExternalExceptions);
+  ABI_PopRegistersAndAdjustStack({}, 0);
+  SUB(32, PPCSTATE(downcount), Imm32(js.downcountAmount));
+  JMP(asm_routines.dispatcher, true);
+}
+
+void Jit64::Run()
+{
+  CompiledCode pExecAddr = (CompiledCode)asm_routines.enter_code;
+  pExecAddr();
+}
+
+void Jit64::SingleStep()
+{
+  CompiledCode pExecAddr = (CompiledCode)asm_routines.enter_code;
+  pExecAddr();
+}
+
+void Jit64::Trace()
+{
+  std::string regs;
+  std::string fregs;
+
+#ifdef JIT_LOG_GPR
+  for (size_t i = 0; i < std::size(PowerPC::ppcState.gpr); i++)
+  {
+    regs += fmt::format("r{:02d}: {:08x} ", i, PowerPC::ppcState.gpr[i]);
+  }
+#endif
+
+#ifdef JIT_LOG_FPR
+  for (size_t i = 0; i < std::size(PowerPC::ppcState.ps); i++)
+  {
+    fregs += fmt::format("f{:02d}: {:016x} ", i, PowerPC::ppcState.ps[i].PS0AsU64());
+  }
+#endif
+
+  DEBUG_LOG_FMT(DYNA_REC,
+                "JIT64 PC: {:08x} SRR0: {:08x} SRR1: {:08x} FPSCR: {:08x} "
+                "MSR: {:08x} LR: {:08x} {} {}",
+                PC, SRR0, SRR1, FPSCR.Hex, MSR.Hex, PowerPC::ppcState.spr[8], regs, fregs);
+}
+
+void Jit64::Jit(u32 em_address)
+{
+  Jit(em_address, true);
+}
+
+void Jit64::Jit(u32 em_address, bool clear_cache_and_retry_on_failure)
+{
+  if (m_cleanup_after_stackfault)
+  {
+    ClearCache();
+    m_cleanup_after_stackfault = false;
+#ifdef _WIN32
+    // The stack is in an invalid state with no guard page, reset it.
+    _resetstkoflw();
+#endif
+  }
+
+  if (trampolines.IsAlmostFull() || SConfig::GetInstance().bJITNoBlockCache)
+  {
+    if (!SConfig::GetInstance().bJITNoBlockCache)
+    {
+      WARN_LOG_FMT(POWERPC, "flushing trampoline code cache, please report if this happens a lot");
+    }
+    ClearCache();
+  }
+
+  // Check if any code blocks have been freed in the block cache and transfer this information to
+  // the local rangesets to allow overwriting them with new code.
+  for (auto range : blocks.GetRangesToFreeNear())
+    m_free_ranges_near.insert(range.first, range.second);
+  for (auto range : blocks.GetRangesToFreeFar())
+    m_free_ranges_far.insert(range.first, range.second);
+  blocks.ClearRangesToFree();
+
+  std::size_t block_size = m_code_buffer.size();
+
+  if (m_enable_debugging)
+  {
+    // We can link blocks as long as we are not single stepping and there are no breakpoints here
+    EnableBlockLink();
+    EnableOptimization();
+
+    // Comment out the following to disable breakpoints (speed-up)
+    if (!jo.profile_blocks)
+    {
+      if (CPU::IsStepping())
+      {
+        block_size = 1;
+
+        // Do not link this block to other blocks While single stepping
+        jo.enableBlocklink = false;
+        analyzer.ClearOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
+        analyzer.ClearOption(PPCAnalyst::PPCAnalyzer::OPTION_BRANCH_MERGE);
+        analyzer.ClearOption(PPCAnalyst::PPCAnalyzer::OPTION_CROR_MERGE);
+        analyzer.ClearOption(PPCAnalyst::PPCAnalyzer::OPTION_CARRY_MERGE);
+        analyzer.ClearOption(PPCAnalyst::PPCAnalyzer::OPTION_BRANCH_FOLLOW);
+      }
+      Trace();
+    }
+  }
+
+  // Analyze the block, collect all instructions it is made of (including inlining,
+  // if that is enabled), reorder instructions for optimal performance, and join joinable
+  // instructions.
+  const u32 nextPC = analyzer.Analyze(em_address, &code_block, &m_code_buffer, block_size);
+
+  if (code_block.m_memory_exception)
+  {
+    // Address of instruction could not be translated
+    NPC = nextPC;
+    PowerPC::ppcState.Exceptions |= EXCEPTION_ISI;
+    PowerPC::CheckExceptions();
+    WARN_LOG_FMT(POWERPC, "ISI exception at {:#010x}", nextPC);
+    return;
+  }
+
+  if (SetEmitterStateToFreeCodeRegion())
+  {
+    u8* near_start = GetWritableCodePtr();
+    u8* far_start = m_far_code.GetWritableCodePtr();
+
+    JitBlock* b = blocks.AllocateBlock(em_address);
+    if (DoJit(em_address, b, nextPC))
+    {
+      // Code generation succeeded.
+
+      // Mark the memory regions that this code block uses as used in the local rangesets.
+      u8* near_end = GetWritableCodePtr();
+      if (near_start != near_end)
+        m_free_ranges_near.erase(near_start, near_end);
+      u8* far_end = m_far_code.GetWritableCodePtr();
+      if (far_start != far_end)
+        m_free_ranges_far.erase(far_start, far_end);
+
+      // Store the used memory regions in the block so we know what to mark as unused when the
+      // block gets invalidated.
+      b->near_begin = near_start;
+      b->near_end = near_end;
+      b->far_begin = far_start;
+      b->far_end = far_end;
+
+      blocks.FinalizeBlock(*b, jo.enableBlocklink, code_block.m_physical_addresses);
+      return;
+    }
+  }
+
+  if (clear_cache_and_retry_on_failure)
+  {
+    // Code generation failed due to not enough free space in either the near or far code regions.
+    // Clear the entire JIT cache and retry.
+    WARN_LOG_FMT(POWERPC, "flushing code caches, please report if this happens a lot");
+    ClearCache();
+    Jit(em_address, false);
+    return;
+  }
+
+  PanicAlertFmtT(
+      "JIT failed to find code space after a cache clear. This should never happen. Please "
+      "report this incident on the bug tracker. Dolphin will now exit.");
+  std::exit(-1);
+}
+
+bool Jit64::SetEmitterStateToFreeCodeRegion()
+{
+  // Find the largest free memory blocks and set code emitters to point at them.
+  // If we can't find a free block return false instead, which will trigger a JIT cache clear.
+  const auto free_near = m_free_ranges_near.by_size_begin();
+  if (free_near == m_free_ranges_near.by_size_end())
+  {
+    WARN_LOG_FMT(POWERPC, "Failed to find free memory region in near code region.");
+    return false;
+  }
+  SetCodePtr(free_near.from(), free_near.to());
+
+  const auto free_far = m_free_ranges_far.by_size_begin();
+  if (free_far == m_free_ranges_far.by_size_end())
+  {
+    WARN_LOG_FMT(POWERPC, "Failed to find free memory region in far code region.");
+    return false;
+  }
+  m_far_code.SetCodePtr(free_far.from(), free_far.to());
+
+  return true;
+}
+
+bool Jit64::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
+{
+  js.firstFPInstructionFound = false;
+  js.isLastInstruction = false;
+  js.blockStart = em_address;
+  js.fifoBytesSinceCheck = 0;
+  js.mustCheckFifo = false;
+  js.curBlock = b;
+  js.numLoadStoreInst = 0;
+  js.numFloatingPointInst = 0;
+
+  // TODO: Test if this or AlignCode16 make a difference from GetCodePtr
+  u8* const start = AlignCode4();
+  b->checkedEntry = start;
+  b->normalEntry = start;
+
+  // Used to get a trace of the last few blocks before a crash, sometimes VERY useful
+  if (ImHereDebug)
+  {
+    ABI_PushRegistersAndAdjustStack({}, 0);
+    ABI_CallFunction(ImHere);
+    ABI_PopRegistersAndAdjustStack({}, 0);
+  }
+
+  // Conditionally add profiling code.
+  if (jo.profile_blocks)
+  {
+    // get start tic
+    MOV(64, R(ABI_PARAM1), ImmPtr(&b->profile_data.ticStart));
+    int offset = static_cast<int>(offsetof(JitBlock::ProfileData, runCount)) -
+                 static_cast<int>(offsetof(JitBlock::ProfileData, ticStart));
+    ADD(64, MDisp(ABI_PARAM1, offset), Imm8(1));
+    ABI_CallFunction(QueryPerformanceCounter);
+  }
+#if defined(_DEBUG) || defined(DEBUGFAST) || defined(NAN_CHECK)
+  // should help logged stack-traces become more accurate
+  MOV(32, PPCSTATE(pc), Imm32(js.blockStart));
+#endif
+
+  // Start up the register allocators
+  // They use the information in gpa/fpa to preload commonly used registers.
+  gpr.Start();
+  fpr.Start();
+
+  js.downcountAmount = 0;
+  js.skipInstructions = 0;
+  js.carryFlag = CarryFlag::InPPCState;
+  js.constantGqr.clear();
+
+  // Assume that GQR values don't change often at runtime. Many paired-heavy games use largely float
+  // loads and stores,
+  // which are significantly faster when inlined (especially in MMU mode, where this lets them use
+  // fastmem).
+  if (js.pairedQuantizeAddresses.find(js.blockStart) == js.pairedQuantizeAddresses.end())
+  {
+    // If there are GQRs used but not set, we'll treat those as constant and optimize them
+    BitSet8 gqr_static = ComputeStaticGQRs(code_block);
+    if (gqr_static)
+    {
+      SwitchToFarCode();
+      const u8* target = GetCodePtr();
+      MOV(32, PPCSTATE(pc), Imm32(js.blockStart));
+      ABI_PushRegistersAndAdjustStack({}, 0);
+      ABI_CallFunctionC(JitInterface::CompileExceptionCheck,
+                        static_cast<u32>(JitInterface::ExceptionType::PairedQuantize));
+      ABI_PopRegistersAndAdjustStack({}, 0);
+      JMP(asm_routines.dispatcher_no_check, true);
+      SwitchToNearCode();
+
+      // Insert a check that the GQRs are still the value we expect at
+      // the start of the block in case our guess turns out wrong.
+      for (int gqr : gqr_static)
+      {
+        u32 value = GQR(gqr);
+        js.constantGqr[gqr] = value;
+        CMP_or_TEST(32, PPCSTATE(spr[SPR_GQR0 + gqr]), Imm32(value));
+        J_CC(CC_NZ, target);
+      }
+    }
+  }
+
+  if (js.noSpeculativeConstantsAddresses.find(js.blockStart) ==
+      js.noSpeculativeConstantsAddresses.end())
+  {
+    IntializeSpeculativeConstants();
+  }
+
+  // Translate instructions
+  for (u32 i = 0; i < code_block.m_num_instructions; i++)
+  {
+    PPCAnalyst::CodeOp& op = m_code_buffer[i];
+
+    js.compilerPC = op.address;
+    js.op = &op;
+    js.fpr_is_store_safe = op.fprIsStoreSafeBeforeInst;
+    js.instructionNumber = i;
+    js.instructionsLeft = (code_block.m_num_instructions - 1) - i;
+    const GekkoOPInfo* opinfo = op.opinfo;
+    js.downcountAmount += opinfo->numCycles;
+    js.fastmemLoadStore = nullptr;
+    js.fixupExceptionHandler = false;
+
+    if (!m_enable_debugging)
+      js.downcountAmount += PatchEngine::GetSpeedhackCycles(js.compilerPC);
+
+    if (i == (code_block.m_num_instructions - 1))
+    {
+      js.isLastInstruction = true;
+    }
+
+    // Gather pipe writes using a non-immediate address are discovered by profiling.
+    bool gatherPipeIntCheck = js.fifoWriteAddresses.find(op.address) != js.fifoWriteAddresses.end();
+
+    // Gather pipe writes using an immediate address are explicitly tracked.
+    if (jo.optimizeGatherPipe &&
+        (js.fifoBytesSinceCheck >= GPFifo::GATHER_PIPE_SIZE || js.mustCheckFifo))
+    {
+      js.fifoBytesSinceCheck = 0;
+      js.mustCheckFifo = false;
+      BitSet32 registersInUse = CallerSavedRegistersInUse();
+      ABI_PushRegistersAndAdjustStack(registersInUse, 0);
+      ABI_CallFunction(GPFifo::FastCheckGatherPipe);
+      ABI_PopRegistersAndAdjustStack(registersInUse, 0);
+      gatherPipeIntCheck = true;
+    }
+
+    // Gather pipe writes can generate an exception; add an exception check.
+    // TODO: This doesn't really match hardware; the CP interrupt is
+    // asynchronous.
+    if (gatherPipeIntCheck)
+    {
+      TEST(32, PPCSTATE(Exceptions), Imm32(EXCEPTION_EXTERNAL_INT));
+      FixupBranch extException = J_CC(CC_NZ, true);
+
+      SwitchToFarCode();
+      SetJumpTarget(extException);
+      TEST(32, PPCSTATE(msr), Imm32(0x0008000));
+      FixupBranch noExtIntEnable = J_CC(CC_Z, true);
+      MOV(64, R(RSCRATCH), ImmPtr(&ProcessorInterface::m_InterruptCause));
+      TEST(32, MatR(RSCRATCH),
+           Imm32(ProcessorInterface::INT_CAUSE_CP | ProcessorInterface::INT_CAUSE_PE_TOKEN |
+                 ProcessorInterface::INT_CAUSE_PE_FINISH));
+      FixupBranch noCPInt = J_CC(CC_Z, true);
+
+      {
+        RCForkGuard gpr_guard = gpr.Fork();
+        RCForkGuard fpr_guard = fpr.Fork();
+
+        gpr.Flush();
+        fpr.Flush();
+
+        MOV(32, PPCSTATE(pc), Imm32(op.address));
+        WriteExternalExceptionExit();
+      }
+      SwitchToNearCode();
+      SetJumpTarget(noCPInt);
+      SetJumpTarget(noExtIntEnable);
+    }
+
+    if (HandleFunctionHooking(op.address))
+      break;
+
+    if (!op.skip)
+    {
+      if ((opinfo->flags & FL_USE_FPU) && !js.firstFPInstructionFound)
+      {
+        // This instruction uses FPU - needs to add FP exception bailout
+        TEST(32, PPCSTATE(msr), Imm32(1 << 13));  // Test FP enabled bit
+        FixupBranch b1 = J_CC(CC_Z, true);
+
+        SwitchToFarCode();
+        SetJumpTarget(b1);
+        {
+          RCForkGuard gpr_guard = gpr.Fork();
+          RCForkGuard fpr_guard = fpr.Fork();
+
+          gpr.Flush();
+          fpr.Flush();
+
+          // If a FPU exception occurs, the exception handler will read
+          // from PC.  Update PC with the latest value in case that happens.
+          MOV(32, PPCSTATE(pc), Imm32(op.address));
+          OR(32, PPCSTATE(Exceptions), Imm32(EXCEPTION_FPU_UNAVAILABLE));
+          WriteExceptionExit();
+        }
+        SwitchToNearCode();
+
+        js.firstFPInstructionFound = true;
+      }
+
+      if (m_enable_debugging && breakpoints.IsAddressBreakPoint(op.address) && !CPU::IsStepping())
+      {
+        // Turn off block linking if there are breakpoints so that the Step Over command does not
+        // link this block.
+        jo.enableBlocklink = false;
+
+        gpr.Flush();
+        fpr.Flush();
+
+        MOV(32, PPCSTATE(pc), Imm32(op.address));
+        ABI_PushRegistersAndAdjustStack({}, 0);
+        ABI_CallFunction(PowerPC::CheckBreakPoints);
+        ABI_PopRegistersAndAdjustStack({}, 0);
+        MOV(64, R(RSCRATCH), ImmPtr(CPU::GetStatePtr()));
+        TEST(32, MatR(RSCRATCH), Imm32(0xFFFFFFFF));
+        FixupBranch noBreakpoint = J_CC(CC_Z);
+
+        WriteExit(op.address);
+        SetJumpTarget(noBreakpoint);
+      }
+
+      if (bJITRegisterCacheOff)
+      {
+        gpr.Flush();
+        fpr.Flush();
+      }
+      else
+      {
+        // If we have an input register that is going to be used again, load it pre-emptively,
+        // even if the instruction doesn't strictly need it in a register, to avoid redundant
+        // loads later. Of course, don't do this if we're already out of registers.
+        // As a bit of a heuristic, make sure we have at least one register left over for the
+        // output, which needs to be bound in the actual instruction compilation.
+        // TODO: make this smarter in the case that we're actually register-starved, i.e.
+        // prioritize the more important registers.
+        gpr.PreloadRegisters(op.regsIn & op.gprInUse & ~op.gprDiscardable);
+        fpr.PreloadRegisters(op.fregsIn & op.fprInXmm & ~op.fprDiscardable);
+      }
+
+      CompileInstruction(op);
+
+      js.fpr_is_store_safe = op.fprIsStoreSafeAfterInst;
+
+      if (jo.memcheck && (opinfo->flags & FL_LOADSTORE))
+      {
+        // If we have a fastmem loadstore, we can omit the exception check and let fastmem handle
+        // it.
+        FixupBranch memException;
+        ASSERT_MSG(DYNA_REC, !(js.fastmemLoadStore && js.fixupExceptionHandler),
+                   "Fastmem loadstores shouldn't have exception handler fixups (PC={:x})!",
+                   op.address);
+        if (!js.fastmemLoadStore && !js.fixupExceptionHandler)
+        {
+          TEST(32, PPCSTATE(Exceptions), Imm32(EXCEPTION_DSI));
+          memException = J_CC(CC_NZ, true);
+        }
+
+        SwitchToFarCode();
+        if (!js.fastmemLoadStore)
+        {
+          m_exception_handler_at_loc[js.fastmemLoadStore] = nullptr;
+          SetJumpTarget(js.fixupExceptionHandler ? js.exceptionHandler : memException);
+        }
+        else
+        {
+          m_exception_handler_at_loc[js.fastmemLoadStore] = GetWritableCodePtr();
+        }
+
+        RCForkGuard gpr_guard = gpr.Fork();
+        RCForkGuard fpr_guard = fpr.Fork();
+
+        gpr.Revert();
+        fpr.Revert();
+        gpr.Flush();
+        fpr.Flush();
+
+        MOV(32, PPCSTATE(pc), Imm32(op.address));
+        WriteExceptionExit();
+        SwitchToNearCode();
+      }
+
+      gpr.Commit();
+      fpr.Commit();
+
+      // If we have a register that will never be used again, discard or flush it.
+      if (!bJITRegisterCacheOff)
+      {
+        gpr.Discard(op.gprDiscardable);
+        fpr.Discard(op.fprDiscardable);
+      }
+      gpr.Flush(~op.gprInUse & (op.regsIn | op.regsOut));
+      fpr.Flush(~op.fprInUse & (op.fregsIn | op.GetFregsOut()));
+
+      if (opinfo->flags & FL_LOADSTORE)
+        ++js.numLoadStoreInst;
+
+      if (opinfo->flags & FL_USE_FPU)
+        ++js.numFloatingPointInst;
+    }
+
+#if defined(_DEBUG) || defined(DEBUGFAST)
+    if (!gpr.SanityCheck() || !fpr.SanityCheck())
+    {
+      const std::string ppc_inst = Common::GekkoDisassembler::Disassemble(op.inst.hex, em_address);
+      NOTICE_LOG_FMT(DYNA_REC, "Unflushed register: {}", ppc_inst);
+    }
+#endif
+    i += js.skipInstructions;
+    js.skipInstructions = 0;
+  }
+
+  if (code_block.m_broken)
+  {
+    gpr.Flush();
+    fpr.Flush();
+    WriteExit(nextPC);
+  }
+
+  if (HasWriteFailed() || m_far_code.HasWriteFailed())
+  {
+    if (HasWriteFailed())
+      WARN_LOG_FMT(POWERPC, "JIT ran out of space in near code region during code generation.");
+    if (m_far_code.HasWriteFailed())
+      WARN_LOG_FMT(POWERPC, "JIT ran out of space in far code region during code generation.");
+
+    return false;
+  }
+
+  b->codeSize = (u32)(GetCodePtr() - start);
+  b->originalSize = code_block.m_num_instructions;
+
+#ifdef JIT_LOG_GENERATED_CODE
+  LogGeneratedX86(code_block.m_num_instructions, m_code_buffer, start, b);
+#endif
+
+  return true;
+}
+
+BitSet8 Jit64::ComputeStaticGQRs(const PPCAnalyst::CodeBlock& cb) const
+{
+  return cb.m_gqr_used & ~cb.m_gqr_modified;
+}
+
+BitSet32 Jit64::CallerSavedRegistersInUse() const
+{
+  BitSet32 in_use = gpr.RegistersInUse() | (fpr.RegistersInUse() << 16);
+  return in_use & ABI_ALL_CALLER_SAVED;
+}
+
+void Jit64::EnableBlockLink()
+{
+  jo.enableBlocklink = true;
+  if (SConfig::GetInstance().bJITNoBlockLinking)
+    jo.enableBlocklink = false;
+}
+
+void Jit64::EnableOptimization()
+{
+  analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
+  analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_BRANCH_MERGE);
+  analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CROR_MERGE);
+  analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CARRY_MERGE);
+  analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_BRANCH_FOLLOW);
+}
+
+void Jit64::IntializeSpeculativeConstants()
+{
+  // If the block depends on an input register which looks like a gather pipe or MMIO related
+  // constant, guess that it is actually a constant input, and specialize the block based on this
+  // assumption.
   // Insert a check at the start of the block to verify that the value is actually constant.
   // This can save a lot of backpatching and optimize gather pipe writes in more places.
   const u8* target = nullptr;
